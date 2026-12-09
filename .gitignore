@@ -2,6 +2,11 @@
 .env
 .env.*
 !.env.example
+# Gmail OAuth client and sign-in (kept in ~/.config/meeting-transcriber by default)
+credentials.json
+client_secret*.json
+gmail-token.json
+*.tmp
 
 # meeting output: private, never commit
 transcripts/

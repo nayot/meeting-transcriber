@@ -4,6 +4,8 @@
     transcribe --wav                # ... and keep the recording as .wav
     transcribe --file talk.wav      # transcribe a recording (e.g. one kept after a failure)
     transcribe --list-devices
+    transcribe --email-setup        # once: sign in to Gmail; then each transcript is emailed to EMAIL_TO when you stop
+    transcribe --email x.txt        # email a transcript (again)
 """
 from __future__ import annotations
 
@@ -11,12 +13,13 @@ import argparse
 import asyncio
 import logging
 import os
+import shlex
 import signal
 import sys
 from datetime import datetime
 from pathlib import Path
 
-from . import __version__
+from . import __version__, mail
 from .session import DEFAULT_MODEL, RESEND_SPEED, Session
 from .transcript import Transcript, clock
 from .wav import WavWriter, repair
@@ -93,6 +96,9 @@ def parse(argv=None) -> argparse.Namespace:
     p.add_argument("--speed", type=float, default=RESEND_SPEED, help=f"how much faster than real time a file or a "
                    f"backlog after a reconnect is sent (default {RESEND_SPEED:g})")
     p.add_argument("--repair", type=Path, metavar="WAV", help="fix the header of a WAV left by a crash and exit")
+    p.add_argument("--no-email", action="store_true", help="do not email the transcript this time (EMAIL_TO in .env)")
+    p.add_argument("--email", type=Path, metavar="TXT", help="email a transcript to EMAIL_TO and exit")
+    p.add_argument("--email-setup", action="store_true", help="sign in to Gmail once (send only) and exit")
     p.add_argument("--version", action="version", version=f"meeting-transcriber {__version__}")
     p.add_argument("-v", "--verbose", action="store_true")
     return p.parse_args(argv)
@@ -106,7 +112,9 @@ def new_stem(out: Path, name: str | None) -> str:
     return stem
 
 
-async def run(args: argparse.Namespace, screen: Screen) -> int:
+async def run(args: argparse.Namespace, screen: Screen, ended: dict | None = None) -> int:
+    """Record and transcribe. `ended` gets the transcript path, its line count and the email recipients."""
+    ended = {} if ended is None else ended
     key = os.environ.get("SONIOX_API_KEY", "").strip()
     if not key:
         screen.warn("SONIOX_API_KEY is missing. Put it in .env (copy .env.example) or the environment.")
@@ -146,6 +154,7 @@ async def run(args: argparse.Namespace, screen: Screen) -> int:
         stem = new_stem(out, args.name)
 
     txt = out / f"{stem}.txt"
+    ended["txt"] = txt
     wav_path = out / f"{stem}.wav"
     started = None if is_file else datetime.now()
     info = [f"Started: {datetime.now():%d.%m.%Y %H:%M:%S}" if started else
@@ -221,6 +230,21 @@ async def run(args: argparse.Namespace, screen: Screen) -> int:
         source = audio.MicSource(device, rate, on_audio, mic_problem, mic_gap, screen.warn)
         screen.line(f"Recording → {txt}{'  +  ' + wav_path.name if args.wav else ''}   (Ctrl-C to stop)")
 
+    mail_to: list[str] = []
+    if not args.no_email and os.environ.get("EMAIL_TO", "").strip():
+        try:                                        # nothing about email may stop the recording
+            mail_to = mail.recipients()
+            p = mail.problem()
+        except Exception as e:
+            reason = str(e) if isinstance(e, mail.MailError) else f"{type(e).__name__}: {e}"
+            screen.warn(f"Email at the end will not work: {reason}. The transcript is written anyway.")
+        else:
+            if p is not None:
+                screen.warn(f"Email at the end will not work yet: {p}. The transcript is written anyway.")
+            else:
+                screen.line(f"When you stop, the transcript is emailed to {', '.join(mail_to)}.")
+    ended["mail_to"] = mail_to
+
     session.start()
     src_task = asyncio.create_task(source.run(stop))
     stopper = asyncio.create_task(stop.wait())
@@ -275,20 +299,70 @@ async def run(args: argparse.Namespace, screen: Screen) -> int:
               f"{tr.lines} lines, {st.drops} reconnection{'s' if st.drops != 1 else ''})"]
     if kept:
         footer.append(kept)
-    if reasons and (is_file or wav is None or disk_failed):
+    said = kept and not args.wav                    # "Audio kept for re-transcription (<reasons>)" already says why
+    if reasons and not said:
         footer.append("Not complete: " + "; ".join(reasons))
     try:
         tr.close("\n".join(footer))
     except (OSError, ValueError) as e:
         screen.warn(f"Could not finish the transcript file ({e}); what was written before is there.")
+        reasons.append("its end lines could not be written")
+    ended["lines"] = tr.lines
+    ended["note"] = ("Not complete: " + "; ".join(reasons)) if reasons else ""
     screen.status("")
     screen.line("")
     screen.line(f"Transcript: {txt}")
     if kept:
         (screen.warn if reasons else screen.line)(kept)
-    if reasons and not kept:
+    if reasons and not said:
         screen.warn("Not complete: " + "; ".join(reasons))
     return 1 if st.fatal else 0
+
+
+def resend_hint(txt: Path) -> str:
+    return f"{mail.cmd()} --email " + (shlex.quote(str(txt)) if os.name != "nt" else f'"{txt}"')
+
+
+def email_transcript(screen: Screen, txt: Path, to: list[str], note: str | None = None) -> bool:
+    """Send the finished transcript. Never raises: a failure says how to send it later."""
+    screen.line(f"Emailing the transcript to {', '.join(to)}…")
+    try:
+        mail.send(txt, to, note)
+    except KeyboardInterrupt:
+        screen.warn(f"Email not sent (stopped). To send it: {resend_hint(txt)}")
+        return False
+    except Exception as e:
+        reason = str(e) if isinstance(e, mail.MailError) else f"{type(e).__name__}: {e}"
+        screen.warn(f"Email not sent: {reason}. The transcript is safe; to send it: {resend_hint(txt)}")
+        return False
+    screen.line(f"Emailed to {', '.join(to)}.")
+    return True
+
+
+def email_only(args: argparse.Namespace, screen: Screen) -> int:
+    """--email-setup and --email TXT."""
+    if args.email_setup:
+        try:
+            token = mail.setup()
+        except mail.MailError as e:
+            screen.warn(f"Gmail is not set up: {e}")
+            return 2
+        screen.line(f"Gmail is set up (send only). The sign-in is kept in {token}.")
+        if not os.environ.get("EMAIL_TO", "").strip():
+            screen.line("Now put EMAIL_TO=<address> in .env to have each transcript emailed when you stop.")
+        return 0
+    try:
+        to = mail.recipients()
+    except mail.MailError as e:
+        screen.warn(str(e))
+        return 2
+    if not to:
+        screen.warn("No address: put EMAIL_TO=<address> in .env.")
+        return 2
+    if not args.email.is_file():
+        screen.warn(f"No such file: {args.email}")
+        return 2
+    return 0 if email_transcript(screen, args.email, to) else 1
 
 
 def main(argv=None) -> int:
@@ -318,11 +392,23 @@ def main(argv=None) -> int:
             return 2
         print(f"Fixed {args.repair.name}: {n} bytes of audio.")
         return 0
+    if args.email_setup or args.email:
+        return email_only(args, screen)
+    ended: dict = {}
     try:
-        return asyncio.run(run(args, screen))
+        code = asyncio.run(run(args, screen, ended))
     except KeyboardInterrupt:
         screen.warn("Stopped at once. Everything heard so far is in the transcript.")
+        if ended.get("mail_to") and ended.get("txt"):
+            screen.warn(f"Not emailed. To send it: {resend_hint(ended['txt'])}")
         return 130
+    # Only now, with the transcript closed and the audio decided, and outside the event loop (Ctrl-C stays simple).
+    if ended.get("mail_to") and "lines" in ended:
+        if ended["lines"] or ended.get("note"):         # an empty run that failed is still news
+            email_transcript(screen, ended["txt"], ended["mail_to"], ended.get("note"))
+        else:
+            screen.line("Nothing was transcribed, so no email was sent.")
+    return code
 
 
 if __name__ == "__main__":

@@ -5,7 +5,7 @@ word, optional `.wav`. Built from live-captions' Soniox engine (9 Dec 2026).
 
 ## Rules for this repo (public)
 
-- **Public.** Never commit `.env`, keys, transcripts, recordings, meeting names or people's names. Test data is made
+- **Public.** Never commit `.env`, keys, OAuth client files or Gmail tokens, transcripts, recordings, meeting names or people's names. Test data is made
   up (`tests/fake_soniox.py`).
 - **Never lose what was heard.** Words are written and flushed as they become final; audio goes to disk before the
   network; anything that may leave the transcript incomplete keeps the WAV and says so in the end line. A display
@@ -22,6 +22,8 @@ transcriber/session.py     Soniox WebSocket: buffer, resend after a reconnect, f
 transcriber/transcript.py  the .txt: word by word, label fixed in place, notes, fsync
 transcriber/audio.py       MicSource (reopen when it disappears), FileSource, device list
 transcriber/wav.py         WAV valid while recording; repair()
+transcriber/mail.py        email the finished transcript via Gmail (OAuth, gmail.send); Google libraries imported lazily
+transcribe.sh              launcher for a symlink in any folder: uv run --project <app> transcribe -o "$PWD"
 tests/                     fake Soniox server + tests (uv run pytest -q)
 ```
 
@@ -31,6 +33,12 @@ Semantic versioning, set only in `pyproject.toml` (`uv lock` after a bump). Each
 `CHANGELOG.md`, tag `vX.Y.Z` on the merged commit. `test_one_version_everywhere` checks they agree.
 
 ## Status
+
+- 09.12.2026 — **v1.1.0** `transcribe.sh` launcher (output to the working folder) and email after stopping (Gmail
+  OAuth, send-only token in `~/.config/meeting-transcriber`; `--email-setup`, `--email x.txt`, `--no-email`). Email
+  runs only after the transcript is closed and outside the event loop; a failure never touches the transcript.
+  Tested with a folder standing in for Gmail and a fake HTTP session (44 tests). **Not yet run against real Gmail**
+  (sign-in, refresh, delivery) or on macOS.
 
 - 09.12.2026 — **v1.0.0** written and tested with the fake Soniox server and a fake microphone (28 tests: words and
   labels, drop and resend, long outage, offline start, long silence, zero-length tokens, disk full, bad key (in a reply or at the handshake), Soniox

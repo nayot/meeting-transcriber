@@ -2,6 +2,17 @@
 
 Versions follow semantic versioning; the version is set only in `pyproject.toml`.
 
+## 1.1.0 — 9 Dec 2026
+- `transcribe.sh`: run the app from any folder (macOS, Linux). Link it into a working folder and the transcript
+  (and the `.wav`) land in that folder.
+- Email: with `EMAIL_TO` in `.env`, the transcript is emailed through Gmail when you stop (text in the body and as
+  an attachment; "incomplete" in the subject and at the top when it may be). `--email-setup` signs in once (OAuth,
+  send only; the sign-in stays in `~/.config/meeting-transcriber`, outside the repo). The recipient is shown at the
+  start, and a sign-in that is missing is reported at the start too. A failed email never touches the transcript and
+  says how to send it later: `--email x.txt`; it is retried only when no connection was made, so it is not sent twice. `--no-email` skips it once.
+- With `--wav`, an incomplete transcript now also says "Not complete: …" in its end lines.
+- New dependencies: `google-auth-oauthlib`, `requests` (used only for email).
+
 ## 1.0.0 — 9 Dec 2026
 First release, built from the live-captions Soniox engine.
 - `transcribe`: microphone (or `--file x.wav`) → Soniox real-time (`stt-rt-v6`), Thai and English in one stream,

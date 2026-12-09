@@ -398,11 +398,12 @@ async def test_microphone_thread_handoff_and_reopen(monkeypatch):
 
 
 # --- the command (a real process; the "microphone" is a test WAV played in real time) --------------------------
-def cli(tmp_path, url, *args, wav_s=6.0):
+def cli(tmp_path, url, *args, wav_s=6.0, env_extra=None):
     mic = tmp_path / "mic.wav"
     write_test_wav(mic, wav_s)
-    env = {**os.environ, "SONIOX_API_KEY": "test-key", "SONIOX_WS_URL": url, "TRANSCRIBER_TEST_MIC": str(mic),
-           "PYTHONUNBUFFERED": "1", "TRANSCRIBER_NO_DOTENV": "1"}
+    env = {**{k: v for k, v in os.environ.items() if k != "EMAIL_TO"}, "SONIOX_API_KEY": "test-key",
+           "SONIOX_WS_URL": url, "TRANSCRIBER_TEST_MIC": str(mic), "PYTHONUNBUFFERED": "1",
+           "TRANSCRIBER_NO_DOTENV": "1", **(env_extra or {})}
     out = tmp_path / "out"
     proc = subprocess.Popen([sys.executable, "-m", "transcriber", "-o", str(out), "-n", "m", *args], cwd=ROOT,
                             env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -463,11 +464,200 @@ async def test_cli_bad_key_keeps_recording_and_the_wav(tmp_path):
         assert f.getnframes() >= 2.9 * 16000, "the whole meeting is still recorded"
 
 
+async def test_an_incomplete_transcript_is_flagged_in_the_footer_and_the_email_also_with_wav(tmp_path):
+    box = tmp_path / "box"
+    async with FakeSoniox(error=(0, 401, "unauthenticated")) as server:
+        proc, out = cli(tmp_path, server.url, "--wav", wav_s=2.5,
+                        env_extra={"EMAIL_TO": TO, "TRANSCRIBER_TEST_MAILBOX": str(box)})
+        await asyncio.get_running_loop().run_in_executor(None, proc.wait, 30)
+    output = proc.stdout.read().decode("utf-8", "replace")
+    text = (out / "m.txt").read_text(encoding="utf-8")
+    assert "Audio saved: m.wav" in text and "Not complete: transcription stopped early" in text, text
+    from email import message_from_bytes, policy
+    msg = message_from_bytes((box / "m.eml").read_bytes(), policy=policy.default)
+    assert msg["Subject"] == "Meeting transcript: m (incomplete)", output
+    assert msg.get_body(("plain",)).get_content().startswith(
+        "THE TRANSCRIPT MAY BE INCOMPLETE:\nNot complete: transcription stopped early")
+
+
 def test_missing_key_says_so(tmp_path):
     env = {**{k: v for k, v in os.environ.items() if k != "SONIOX_API_KEY"}, "TRANSCRIBER_NO_DOTENV": "1"}
     r = subprocess.run([sys.executable, "-m", "transcriber", "-o", str(tmp_path)], cwd=ROOT, env=env,
                        capture_output=True, text=True, encoding="utf-8")
     assert r.returncode == 2 and "SONIOX_API_KEY is missing" in r.stdout
+
+
+# --- email (no Google: a folder stands in for Gmail, or a fake HTTP session) ------------------------------------
+TO = "someone@example.invalid"
+
+
+async def test_the_transcript_is_emailed_after_stopping_or_can_be_sent_later(tmp_path):
+    box = tmp_path / "box"
+    async with FakeSoniox() as server:
+        proc, out = cli(tmp_path, server.url, wav_s=4,
+                        env_extra={"EMAIL_TO": TO, "TRANSCRIBER_TEST_MAILBOX": "fail"})
+        await asyncio.get_running_loop().run_in_executor(None, proc.wait, 30)
+    output = proc.stdout.read().decode("utf-8", "replace")
+    assert f"When you stop, the transcript is emailed to {TO}" in output
+    assert proc.returncode == 0, output
+    assert "Email not sent: test failure. The transcript is safe; to send it: uv run transcribe --email " in output
+    assert "\nEnded: " in (out / "m.txt").read_text(encoding="utf-8"), "a failed email leaves the transcript whole"
+
+    env = {**os.environ, "TRANSCRIBER_NO_DOTENV": "1", "EMAIL_TO": TO, "TRANSCRIBER_TEST_MAILBOX": str(box)}
+    r = subprocess.run([sys.executable, "-m", "transcriber", "--email", str(out / "m.txt")], cwd=ROOT, env=env,
+                       capture_output=True, text=True, encoding="utf-8")
+    assert r.returncode == 0 and f"Emailed to {TO}." in r.stdout, r.stdout
+    from email import message_from_bytes, policy
+    msg = message_from_bytes((box / "m.eml").read_bytes(), policy=policy.default)
+    assert msg["To"] == TO and msg["Subject"] == "Meeting transcript: m"
+    att = next(msg.iter_attachments())
+    assert att.get_filename() == "m.txt" and att.get_content().replace("\r\n", "\n") == (out / "m.txt").read_text(
+        encoding="utf-8")
+    assert "สวัสดีครับ" in msg.get_body(("plain",)).get_content(), "the text is in the email body too"
+
+
+async def test_no_email_when_asked_or_not_set_up(tmp_path):
+    box = tmp_path / "box"
+    async with FakeSoniox() as server:
+        proc, out = cli(tmp_path, server.url, "--no-email", wav_s=2.5,
+                        env_extra={"EMAIL_TO": TO, "TRANSCRIBER_TEST_MAILBOX": str(box)})
+        await asyncio.get_running_loop().run_in_executor(None, proc.wait, 30)
+    assert proc.returncode == 0 and not box.exists()
+    async with FakeSoniox() as server:
+        proc, out = cli(tmp_path, server.url, "-n", "m2", wav_s=2.5,
+                        env_extra={"EMAIL_TO": TO, "GMAIL_TOKEN": str(tmp_path / "none.json")})
+        await asyncio.get_running_loop().run_in_executor(None, proc.wait, 60)
+    output = proc.stdout.read().decode("utf-8", "replace")
+    assert "Email at the end will not work yet: Gmail is not set up yet (run once: uv run transcribe --email-setup)" in output
+    assert proc.returncode == 0 and "Email not sent: Gmail is not set up yet" in output, output
+    assert "\nEnded: " in (out / "m2.txt").read_text(encoding="utf-8")
+    async with FakeSoniox() as server:                       # a setting that breaks path handling itself
+        proc, out = cli(tmp_path, server.url, "-n", "m3", wav_s=2.5,
+                        env_extra={"EMAIL_TO": TO, "GMAIL_TOKEN": "~no-such-user-xyz/t.json"})
+        await asyncio.get_running_loop().run_in_executor(None, proc.wait, 60)
+    output = proc.stdout.read().decode("utf-8", "replace")
+    assert proc.returncode == 0 and "Email at the end will not work: RuntimeError" in output, output
+    assert "\nEnded: " in (out / "m3.txt").read_text(encoding="utf-8"), "it still recorded"
+
+
+def test_email_message_says_when_the_transcript_is_incomplete(tmp_path):
+    from transcriber import mail
+    txt = tmp_path / "board.txt"
+    txt.write_text("Meeting transcript (board)\n\n[10:00:01 | 00:00:01] TH: สวัสดีครับ\n\nEnded: ...\n"
+                   "Not complete: 30 s of audio was not transcribed\n", encoding="utf-8")
+    msg = mail.build(txt, [TO, "other@example.invalid"])
+    assert msg["Subject"] == "Meeting transcript: board (incomplete)"
+    assert msg["To"] == f"{TO}, other@example.invalid"
+    text = msg.get_body(("plain",)).get_content()
+    assert text.startswith("THE TRANSCRIPT MAY BE INCOMPLETE:\nNot complete: 30 s of audio was not transcribed")
+    assert next(msg.iter_attachments()).get_content() == txt.read_text(encoding="utf-8")
+    txt.write_text("Meeting transcript (board)\n\n[10:00:01 | 00:00:01] TH: สวัสดีครับ\n", encoding="utf-8")
+    msg = mail.build(txt, [TO])                               # left by a crash: no end line
+    assert msg["Subject"] == "Meeting transcript: board (incomplete)"
+    assert "the recording was interrupted" in msg.get_body(("plain",)).get_content()
+    txt.write_text("Meeting transcript (board)\n\nEnded: 09.12.2026 10:30:00\n", encoding="utf-8")
+    assert mail.build(txt, [TO])["Subject"] == "Meeting transcript: board"
+
+
+def test_email_addresses(monkeypatch):
+    from transcriber import mail
+    monkeypatch.setenv("EMAIL_TO", f" {TO}, b@example.invalid;c@example.invalid ")
+    assert mail.recipients() == [TO, "b@example.invalid", "c@example.invalid"]
+    monkeypatch.setenv("EMAIL_TO", "someone")
+    with pytest.raises(mail.MailError, match="not an email address: someone"):
+        mail.recipients()
+
+
+def test_gmail_sign_in_is_checked_without_the_network(tmp_path, monkeypatch):
+    import json
+    from transcriber import mail
+    token = tmp_path / "t.json"
+    monkeypatch.setenv("GMAIL_TOKEN", str(token))
+    monkeypatch.delenv("TRANSCRIBER_TEST_MAILBOX", raising=False)
+    assert "not set up yet" in mail.problem()
+    for bad in ("[]", "null", "{oops"):
+        token.write_text(bad)
+        assert "cannot read the Gmail sign-in" in mail.problem(), "a broken token must not stop the recording"
+    ok = {"refresh_token": "r", "client_id": "c", "client_secret": "s", "scopes": mail.SCOPES}
+    token.write_text(json.dumps({**ok, "refresh_token": ""}))
+    assert "incomplete" in mail.problem()
+    token.write_text(json.dumps({**ok, "client_secret": None}))
+    assert "incomplete" in mail.problem()
+    token.write_text(json.dumps({**ok, "scopes": ["https://www.googleapis.com/auth/gmail.readonly"]}))
+    assert "cannot send mail" in mail.problem()
+    token.write_text(json.dumps(ok))
+    assert mail.problem() is None
+    monkeypatch.setenv("GMAIL_TOKEN", "rel/t.json")
+    assert mail.paths()[1] == ROOT / "rel/t.json", "relative paths are from the app folder, not the working folder"
+
+
+@pytest.mark.parametrize("answers, calls, error", [
+    ([503, 200], 2, None),
+    ([429, 503, 503], 3, "Gmail is busy (HTTP 503)"),
+    (["down"] * 3, 3, "cannot reach Gmail"),
+    (["refused", 200], 2, None),
+    (["slow"], 1, "it may have been sent"),                  # never a duplicate email
+    (["reset"], 1, "it may have been sent"),
+    ([500], 1, "it may have been sent"),
+    ([ValueError("no client_secret")], 1, "--email-setup again"),
+    ([401], 1, "Gmail refused the message (HTTP 401"),
+])
+def test_gmail_send_retries_only_what_surely_was_not_sent(tmp_path, monkeypatch, answers, calls, error):
+    import google.auth.transport.requests as gtr
+    import requests
+    import urllib3
+    made = {"down": lambda: requests.ConnectTimeout("down"), "slow": lambda: requests.ReadTimeout("slow"),
+            "reset": lambda: requests.ConnectionError(urllib3.exceptions.ProtocolError("reset by peer")),
+            "refused": lambda: requests.ConnectionError(urllib3.exceptions.MaxRetryError(
+                None, "/", reason=urllib3.exceptions.NewConnectionError(None, "refused")))}
+    answers = [made[a]() if isinstance(a, str) else a for a in answers]
+    from transcriber import mail
+    sent = []
+
+    class FakeSession:
+        def __init__(self, creds):
+            pass
+
+        def post(self, url, json, timeout):
+            sent.append(json["raw"])
+            a = answers[len(sent) - 1]
+            if isinstance(a, Exception):
+                raise a
+            return type("R", (), {"status_code": a, "text": "no"})()
+
+    monkeypatch.delenv("TRANSCRIBER_TEST_MAILBOX", raising=False)
+    monkeypatch.setattr(gtr, "AuthorizedSession", FakeSession)
+    monkeypatch.setattr(mail, "_credentials", lambda: object())
+    monkeypatch.setattr(mail, "RETRY_DELAYS_S", (0, 0))
+    txt = tmp_path / "m.txt"
+    txt.write_text("EN: hello\n", encoding="utf-8")
+    if error:
+        with pytest.raises(mail.MailError, match=re.escape(error)):
+            mail.send(txt, [TO])
+    else:
+        mail.send(txt, [TO])
+    assert len(sent) == calls
+
+
+# --- the launcher script ----------------------------------------------------------------------------------------
+@pytest.mark.skipif(sys.platform == "win32", reason="a POSIX shell script")
+def test_launcher_through_links_writes_to_the_working_folder(tmp_path):
+    fake = tmp_path / "fakebin"
+    fake.mkdir()
+    (fake / "uv").write_text('#!/bin/sh\nfor a in "$@"; do printf "%s\\n" "$a"; done\necho "$TRANSCRIBER_CMD"\n')
+    (fake / "uv").chmod(0o755)
+    links, work = tmp_path / "links", tmp_path / "my meetings"
+    links.mkdir()
+    work.mkdir()
+    (links / "t1").symlink_to(ROOT / "transcribe.sh")                 # absolute link ...
+    (work / "transcribe").symlink_to(Path("..") / "links" / "t1")     # ... reached through a relative one
+    env = {k: v for k, v in os.environ.items() if k != "PWD"}
+    env["PATH"] = f"{fake}{os.pathsep}{env['PATH']}"
+    r = subprocess.run(["./transcribe", "--wav", "-n", "x y"], cwd=work, env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.splitlines() == ["run", "--quiet", "--project", str(ROOT), "transcribe", "-o", str(work),
+                                     "--wav", "-n", "x y", "./transcribe"]
+    assert os.access(ROOT / "transcribe.sh", os.X_OK)
 
 
 def test_one_version_everywhere():

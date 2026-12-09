@@ -50,7 +50,22 @@ uv run transcribe --list-devices        # the inputs; then --device 3 or --devic
 uv run transcribe --terms terms.txt     # names and terms to recognise, one per line
 uv run transcribe --file talk.wav       # transcribe a recording (16-bit WAV)
 uv run transcribe --repair x.wav        # fix a WAV left by a crash (makes the last seconds playable)
+uv run transcribe --no-email            # this time, don't email the transcript (see Email)
+uv run transcribe --email x.txt         # email a transcript (again)
 ```
+
+### From your own working folder (macOS, Linux)
+
+Link the launcher into the folder where you keep meeting notes; the transcript (and the `.wav`) then land there:
+
+```
+cd ~/Meetings
+ln -s ~/github/meeting-transcriber/transcribe.sh transcribe
+./transcribe --wav                      # same options as above
+```
+
+Settings come from the app's `.env` (a `.env` in the working folder is read first and wins). On Windows, use
+`uv run --project <app folder> transcribe -o .` instead.
 
 Press **Ctrl-C** once to stop: it waits a few seconds for the last words, writes the end line and tidies up.
 Press it twice to quit at once (nothing already written is lost).
@@ -59,11 +74,30 @@ Press it twice to quit at once (nothing already written is lost).
 record the computer's sound with a loopback input and choose it with `--device`: on macOS e.g. BlackHole (with a
 Multi-Output Device so you still hear the call), on Windows "Stereo Mix" or VB-Cable.
 
+## Email
+
+With `EMAIL_TO=you@example.org` in `.env` (several: comma-separated), the transcript is emailed through your Gmail
+when you stop: the text in the body and the `.txt` attached. The recipient is shown when recording starts. Set up
+once:
+
+1. In [Google Cloud console](https://console.cloud.google.com/): a project with the **Gmail API** enabled, an OAuth
+   consent screen (Internal for a Workspace account; for a personal account, set it to "In production", otherwise
+   the sign-in expires after 7 days), and an OAuth client of type **Desktop app**. Download its JSON.
+2. Save it as `~/.config/meeting-transcriber/credentials.json` (Windows: `%APPDATA%\meeting-transcriber\`), or set
+   `GMAIL_CLIENT=<path>` in `.env`. An OAuth Desktop client you already use for Gmail works too.
+3. `uv run transcribe --email-setup` (or `./transcribe --email-setup`): sign in in the browser. It asks only to
+   **send** mail. The sign-in is kept in `~/.config/meeting-transcriber/gmail-token.json` (`GMAIL_TOKEN` to move it).
+
+If the email fails (no network, sign-in expired), the transcript is untouched and the end of the run prints the
+command that sends it later: `transcribe --email <file>`. It retries only when no connection to Gmail was
+made; if Gmail does not answer, it says the email may have gone out (check Sent) rather than risk sending twice. If the transcript may be incomplete, the subject says
+"(incomplete)" and the reason is at the top of the email.
+
 ## What it does when things go wrong
 
 | Problem | What happens |
 |---|---|
-| The program crashes, is killed or the terminal is closed | Every finished word is already in the `.txt` (written and flushed word by word, synced to disk every 2 s). The audio stays as `.wav`; `--repair` fixes its last seconds. |
+| The program crashes, is killed or the terminal is closed | Every finished word is already in the `.txt` (written and flushed word by word, synced to disk every 2 s). The audio stays as `.wav`; `--repair` fixes its last seconds. No email goes out; `--email <file>` sends it (marked incomplete). |
 | The network or Soniox drops | It reconnects by itself and resends the audio Soniox had not finished, so no words are lost. Up to 10 minutes of outage are covered; a longer one is marked in the transcript and the `.wav` is kept. |
 | No internet when you start | Said at once; recording goes on and the audio is sent when Soniox can be reached (up to 10 minutes of it). With `--file`, it gives up after 2 minutes. |
 | Soniox ends the stream by itself (a time limit) | It reconnects and carries on. |
@@ -72,6 +106,7 @@ Multi-Output Device so you still hear the call), on Windows "Stereo Mix" or VB-C
 | The microphone disappears (unplugged, taken by another app) | It is reported, written in the transcript, and reopened every few seconds; the missing time is silence in the `.wav`, and later lines keep their true times. |
 | No sound at all from the start (muted; on a Mac, no microphone permission for the terminal) | A warning after 5 seconds. |
 | The disk is full | The `.wav` cannot grow: a warning, transcription goes on. The `.txt` cannot grow: transcription stops with a loud message (everything written so far stays). |
+| The email cannot be sent | Said at the end with the command to send it later; the transcript is not touched. A Gmail sign-in that is missing is reported when recording starts. |
 | `--file` on a `.wav` left by a crash | All of it is read, also the part its header does not count yet (the file is not changed). |
 
 Without `--wav`, the audio is still written to a safety copy while recording. It is deleted after a clean finish and
@@ -80,8 +115,9 @@ Without `--wav`, the audio is still written to a safety copy while recording. It
 
 ## Privacy and cost
 
-Audio is sent to Soniox for transcription. Transcripts and recordings stay in `transcripts/` on your computer (not
-committed: see `.gitignore`). Soniox bills per hour of streamed audio for the model in `.env`.
+Audio is sent to Soniox for transcription. Transcripts and recordings stay in `transcripts/` (or your working
+folder) on your computer (not committed: see `.gitignore`). With `EMAIL_TO` set, the transcript also goes by email
+to that address through your Gmail account. Soniox bills per hour of streamed audio for the model in `.env`.
 
 ## Development
 

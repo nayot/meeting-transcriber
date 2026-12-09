@@ -1,6 +1,6 @@
 [project]
 name = "meeting-transcriber"
-version = "1.0.0"
+version = "1.1.0"
 description = "Command-line meeting transcriber: Thai and English with Soniox, written to a .txt as it goes, optional WAV"
 readme = "README.md"
 license = "MIT"
@@ -8,6 +8,8 @@ requires-python = ">=3.11"
 dependencies = [
     "websockets>=13",
     "sounddevice>=0.5",
+    "google-auth-oauthlib>=1.2",   # email: Gmail sign-in (gmail.send only)
+    "requests>=2.31",              # email: the Gmail API call
 ]
 
 [project.scripts]
