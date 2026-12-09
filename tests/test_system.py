@@ -142,6 +142,22 @@ async def test_a_capture_that_breaks_is_noted_restarted_and_flagged_but_the_reco
     assert "(incomplete)" in mail and "the computer's sound was missing" in mail
 
 
+async def test_silence_from_the_computer_all_along_is_noted_and_flags_the_transcript(tmp_path):
+    box = tmp_path / "box"
+    async with FakeSoniox() as server:
+        proc, out = cli(tmp_path, server.url, "--system", wav_s=5,
+                        env_extra={"TRANSCRIBER_TEST_SYSTEM": f"{TAP} --amp 0", "TRANSCRIBER_TEST_QUIET_S": "2",
+                                   "EMAIL_TO": "me@example.invalid", "TRANSCRIBER_TEST_MAILBOX": str(box)})
+        output = await finish(proc)
+    assert proc.returncode == 0, output
+    text = (out / "m.txt").read_text(encoding="utf-8")
+    assert "no sound from the computer in the first 2 s" in text and "Screen & System Audio Recording" in text, text
+    assert "system audio stopped" not in text, "silence is data, not a stall"
+    assert "Audio kept for re-transcription (there was no sound from the computer at all)" in text, text
+    assert (out / "m.wav").exists()
+    assert "(incomplete)" in (box / "m.eml").read_text(encoding="utf-8")
+
+
 def test_no_system_capture_no_recording(tmp_path):
     proc, out = cli(tmp_path, "ws://127.0.0.1:9", "--system", wav_s=1,
                     env_extra={"TRANSCRIBER_TEST_SYSTEM": f"{TAP} --fail-starts 1"})

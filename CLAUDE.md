@@ -39,7 +39,7 @@ Semantic versioning, set only in `pyproject.toml` (`uv lock` after a bump). Each
 - 09.12.2026 — **v1.2.0** `--system`: the computer's sound mixed into the microphone (mic is the clock; Mixer holds
   up to 1 s of system audio). macOS via the Core Audio tap helper (stdout pipe), Linux via parec into a hidden file
   beside the transcript (follows a changed default sink), Windows refused. Tested with a fake tap helper and fake
-  pactl/parec (56 tests). **Not yet run with a real tap or parec**: the Swift helper was changed (stdout instead of a
+  pactl/parec (57 tests). **Not yet run with a real tap or parec**: the Swift helper was changed (stdout instead of a
   file) and never compiled here.
 
 - 09.12.2026 — **v1.1.0** `transcribe.sh` launcher (output to the working folder) and email after stopping (Gmail

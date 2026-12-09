@@ -73,7 +73,7 @@ func cleanup() {
     AudioHardwareDestroyProcessTap(tapID)
 }
 
-// 4. IO proc: append captured frames to the file (interleaving if needed).
+// 4. IO proc: write captured frames to stdout (interleaving if needed).
 let queue = DispatchQueue(label: "mac_tap.io")
 var procID: AudioDeviceIOProcID?
 err = AudioDeviceCreateIOProcIDWithBlock(&procID, aggID, queue) { _, inData, _, _, _ in

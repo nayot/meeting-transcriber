@@ -31,7 +31,7 @@ from pathlib import Path
 
 RETRY_S = 3.0                   # between attempts to restart a failed capture
 STALL_S = 5.0                   # a running capture that gives no data this long is stuck: restart it
-QUIET_NOTICE_S = 30.0           # only silence from the computer this long after the start: say so once
+QUIET_NOTICE_S = float(os.environ.get("TRANSCRIBER_TEST_QUIET_S", 30))  # only silence this long from the start: say so
 FIRST_START_S = 30.0            # the first start may wait for the macOS permission question
 RESTART_S = 10.0
 KEEP_S = 1.0                    # computer sound waiting for the microphone; older is dropped
