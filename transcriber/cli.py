@@ -26,22 +26,38 @@ from .transcript import Transcript, clock
 from .wav import WavWriter, repair
 
 REPO = Path(__file__).resolve().parent.parent
+# What the app reads from a TRANSCRIBER_ENV_FILE; another tool's passwords and keys in it are left alone.
+OWN_SETTINGS = ("SONIOX_", "TRANSCRIBER_", "GMAIL_", "OUTPUT_DIR", "EMAIL_TO")
+
+
+def env_files() -> list[Path]:
+    """TRANSCRIBER_ENV_FILE alone when set (another tool's settings file); else ./.env, then the app's folder."""
+    named = os.environ.get("TRANSCRIBER_ENV_FILE", "").strip()
+    if named:
+        return [Path(named).expanduser()]
+    return [Path.cwd() / ".env", REPO / ".env"]
 
 
 def load_env() -> None:
-    """KEY=value lines from ./.env, then from the app's folder; real environment variables win."""
+    """KEY=value lines from the settings files (env_files); real environment variables win."""
     if os.environ.get("TRANSCRIBER_NO_DOTENV"):
         return
-    for p in (Path.cwd() / ".env", REPO / ".env"):
+    shared = bool(os.environ.get("TRANSCRIBER_ENV_FILE", "").strip())   # another tool's file: only our settings
+    for p in env_files():
         if not p.is_file():
+            if os.environ.get("TRANSCRIBER_ENV_FILE", "").strip():
+                print(f"Settings file not found: {p} (TRANSCRIBER_ENV_FILE)", file=sys.stderr)
             continue
         for line in p.read_text(encoding="utf-8").splitlines():
             line = line.strip()
             if not line or line.startswith("#") or "=" not in line:
                 continue
             k, v = line.split("=", 1)
+            k = k.strip()
+            if shared and not k.startswith(OWN_SETTINGS):
+                continue
             v = v.split(" #", 1)[0].strip().strip('"').strip("'")
-            os.environ.setdefault(k.strip(), v)
+            os.environ.setdefault(k, v)
 
 
 class Screen:

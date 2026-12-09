@@ -68,6 +68,12 @@ ln -s ~/github/meeting-transcriber/transcribe.sh transcribe
 Settings come from the app's `.env` (a `.env` in the working folder is read first and wins). On Windows, use
 `uv run --project <app folder> transcribe -o .` instead.
 
+Another tool can keep the settings in its own file: with `TRANSCRIBER_ENV_FILE=<file>` only that file is read (not
+the working folder's or the app's `.env`). Only the app's own settings are taken from it (`SONIOX_*`,
+`TRANSCRIBER_*`, `GMAIL_*`, `OUTPUT_DIR`, `EMAIL_TO`), and relative `GMAIL_CLIENT` / `GMAIL_TOKEN` paths are then
+relative to its folder. Real environment variables still win. The `record-meeting` skill of
+[nk-work-kit](https://github.com/nayot/nk-work-kit) runs the app this way.
+
 Press **Ctrl-C** once to stop: it waits a few seconds for the last words, writes the end line and tidies up.
 Press it twice to quit at once (nothing already written is lost).
 
