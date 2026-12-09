@@ -666,3 +666,43 @@ def test_one_version_everywhere():
         v = tomllib.load(f)["project"]["version"]
     assert __version__ == v
     assert (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").split("\n## ")[1].startswith(v)
+
+
+# --- settings ---------------------------------------------------------------------------------------------------
+def test_a_named_settings_file_is_the_only_one_read_and_real_variables_still_win(tmp_path, monkeypatch):
+    from transcriber import cli as c
+    here, elsewhere = tmp_path / "work", tmp_path / "config"
+    here.mkdir()
+    elsewhere.mkdir()
+    (here / ".env").write_text("OUTPUT_DIR=from-the-working-folder\nSONIOX_MODEL=from-the-working-folder\n")
+    settings = elsewhere / "shared.env"
+    settings.write_text("# another tool's file\nOTHER_TOOL_PASSWORD=x\nSONIOX_MODEL=stt-from-file  # comment\n"
+                        "SONIOX_API_KEY=key-from-file\n", encoding="utf-8")
+    monkeypatch.chdir(here)
+    monkeypatch.setattr(os, "environ", {"SONIOX_API_KEY": "real-variable", "TRANSCRIBER_ENV_FILE": str(settings)})
+    c.load_env()
+    assert os.environ["SONIOX_MODEL"] == "stt-from-file"
+    assert os.environ["SONIOX_API_KEY"] == "real-variable"
+    assert "OUTPUT_DIR" not in os.environ, "the working folder's .env is not read when a settings file is named"
+
+    monkeypatch.setattr(os, "environ", {})                  # without it: the working folder's .env, as before
+    c.load_env()
+    assert os.environ["OUTPUT_DIR"] == "from-the-working-folder"
+
+
+def test_a_missing_settings_file_is_reported(tmp_path, monkeypatch, capsys):
+    from transcriber import cli as c
+    monkeypatch.setattr(os, "environ", {"TRANSCRIBER_ENV_FILE": str(tmp_path / "nope.env")})
+    c.load_env()
+    assert "Settings file not found: " in capsys.readouterr().err
+
+
+def test_gmail_paths_in_a_named_settings_file_are_relative_to_it(tmp_path, monkeypatch):
+    from transcriber import mail
+    monkeypatch.setattr(os, "environ", {"TRANSCRIBER_ENV_FILE": str(tmp_path / "cfg" / "shared.env"),
+                                        "GMAIL_TOKEN": "tokens/g.json", "GMAIL_CLIENT": "/abs/client.json"})
+    client, token = mail.paths()
+    assert token == (tmp_path / "cfg" / "tokens" / "g.json").resolve()
+    assert client == Path("/abs/client.json")
+    monkeypatch.setattr(os, "environ", {"GMAIL_TOKEN": "tokens/g.json"})
+    assert mail.paths()[1] == mail.REPO / "tokens" / "g.json"

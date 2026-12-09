@@ -58,7 +58,10 @@ def _path(var: str, default: str) -> Path:
     if not v:
         return config_dir() / default
     p = Path(v).expanduser()
-    return p if p.is_absolute() else REPO / p          # relative to the app folder, like .env
+    if p.is_absolute():
+        return p
+    named = os.environ.get("TRANSCRIBER_ENV_FILE", "").strip()   # relative to the settings file it came from
+    return (Path(named).expanduser().resolve().parent if named else REPO) / p
 
 
 def paths() -> tuple[Path, Path]:

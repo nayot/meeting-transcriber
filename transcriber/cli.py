@@ -28,12 +28,22 @@ from .wav import WavWriter, repair
 REPO = Path(__file__).resolve().parent.parent
 
 
+def env_files() -> list[Path]:
+    """TRANSCRIBER_ENV_FILE alone when set (another tool's settings file); else ./.env, then the app's folder."""
+    named = os.environ.get("TRANSCRIBER_ENV_FILE", "").strip()
+    if named:
+        return [Path(named).expanduser()]
+    return [Path.cwd() / ".env", REPO / ".env"]
+
+
 def load_env() -> None:
-    """KEY=value lines from ./.env, then from the app's folder; real environment variables win."""
+    """KEY=value lines from the settings files (env_files); real environment variables win."""
     if os.environ.get("TRANSCRIBER_NO_DOTENV"):
         return
-    for p in (Path.cwd() / ".env", REPO / ".env"):
+    for p in env_files():
         if not p.is_file():
+            if os.environ.get("TRANSCRIBER_ENV_FILE", "").strip():
+                print(f"Settings file not found: {p} (TRANSCRIBER_ENV_FILE)", file=sys.stderr)
             continue
         for line in p.read_text(encoding="utf-8").splitlines():
             line = line.strip()

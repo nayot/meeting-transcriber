@@ -2,6 +2,12 @@
 
 Versions follow semantic versioning; the version is set only in `pyproject.toml`.
 
+## 1.3.0 — 9 Dec 2026
+- `TRANSCRIBER_ENV_FILE=<file>`: read the settings from that file only (another tool's settings file, e.g.
+  nk-work-kit's), not from `./.env` or the app's `.env`; a missing file is reported. Relative `GMAIL_CLIENT` /
+  `GMAIL_TOKEN` paths are then relative to the file's folder. Real environment variables still win. Without it,
+  nothing changes.
+
 ## 1.2.0 — 9 Dec 2026
 - `--system` (`-s`): also record what the computer plays (an online meeting in headphones) and mix it with the
   microphone, so both sides are transcribed and in the `.wav`. Adapted from nayot/meetingRecorder.

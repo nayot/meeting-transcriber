@@ -17,7 +17,7 @@ word, optional `.wav`. Built from live-captions' Soniox engine (9 Dec 2026).
 ## Layout
 
 ```
-transcriber/cli.py         the command: options, .env, terminal, stop and the end line, keep or delete the WAV
+transcriber/cli.py         the command: options, .env / TRANSCRIBER_ENV_FILE, terminal, stop and the end line, keep or delete the WAV
 transcriber/session.py     Soniox WebSocket: buffer, resend after a reconnect, fatal errors, keepalive, stop
 transcriber/transcript.py  the .txt: word by word, label fixed in place, notes, fsync
 transcriber/audio.py       MicSource (reopen when it disappears), FileSource, device list
@@ -35,6 +35,10 @@ Semantic versioning, set only in `pyproject.toml` (`uv lock` after a bump). Each
 `CHANGELOG.md`, tag `vX.Y.Z` on the merged commit. `test_one_version_everywhere` checks they agree.
 
 ## Status
+
+- 09.12.2026 — **v1.3.0** `TRANSCRIBER_ENV_FILE`: settings from another tool's file only (for nk-work-kit's
+  `record-meeting` skill, which runs a pinned tag with `uvx`); Gmail paths relative to it (60 tests). Run end to
+  end here through that skill's runner against the fake Soniox server.
 
 - 09.12.2026 — **v1.2.0** `--system`: the computer's sound mixed into the microphone (mic is the clock; Mixer holds
   up to 1 s of system audio). macOS via the Core Audio tap helper (stdout pipe), Linux via parec into a hidden file
