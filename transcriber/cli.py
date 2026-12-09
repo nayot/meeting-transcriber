@@ -169,15 +169,15 @@ async def _run(args: argparse.Namespace, screen: Screen, ended: dict, held: dict
         if is_file:
             screen.warn("--system records what the computer plays during a meeting; it does not go with --file.")
             return 2
-        from .system import Mixer, SystemAudioError, SystemSource, capture_for
+        from .system import Mixer, SystemAudioError, SystemSource, capture_for, in_thread
         mixer = Mixer(rate)
 
         def system_problem(text: str) -> None:
             problem(text)                           # defined below, before the recording starts
         try:
-            capture = capture_for(rate, out / f".{stem}.system.raw", screen.line)
+            capture = await in_thread(capture_for, rate, out / f".{stem}.system.raw", screen.line)    # may build
             system = held["system"] = SystemSource(rate, capture, mixer.add, system_problem, screen.warn)
-            system.open()
+            await system.open()
         except SystemAudioError as e:
             screen.warn(f"Cannot record the computer's sound: {e}. Nothing was recorded; start again without "
                         "--system to record the microphone only.")
@@ -262,6 +262,8 @@ async def _run(args: argparse.Namespace, screen: Screen, ended: dict, held: dict
                     disk_failed = True
                     screen.warn(f"Cannot write the WAV ({e}); transcribing without a recording.")
             session.skip(samples)
+            if mixer is not None:
+                mixer.clear()                   # the computer's sound of that time is lost with it (README)
         source = audio.MicSource(device, rate, on_audio, problem, mic_gap, screen.warn)
         screen.line(f"Recording{' microphone + computer sound' if system else ''} → {txt}"
                     f"{'  +  ' + wav_path.name if args.wav else ''}   (Ctrl-C to stop)")
@@ -319,11 +321,12 @@ async def _run(args: argparse.Namespace, screen: Screen, ended: dict, held: dict
         reasons.append(f"{st.lost_s:.0f} s of audio was not transcribed")
     if session.unconfirmed_s > 2 and not st.fatal:
         reasons.append(f"the last {session.unconfirmed_s:.0f} s may be missing from the transcript")
-    redo = list(reasons)                            # what re-transcribing the WAV could fix
     if system is not None:
         system.close()
         if system.down_s >= 1:
             reasons.append(f"the computer's sound was missing for {system.down_s:.0f} s")
+        elif system.never_heard:
+            reasons.append("there was no sound from the computer at all")
     if wav is not None:
         try:
             wav.close()
@@ -335,15 +338,15 @@ async def _run(args: argparse.Namespace, screen: Screen, ended: dict, held: dict
     if wav is not None and not disk_failed:
         if args.wav:
             kept = f"Audio saved: {wav_path.name} ({clock(wav.seconds)})"
-        elif redo:
-            kept = f"Audio kept for re-transcription ({'; '.join(redo)}): {wav_path.name}"
+        elif reasons:
+            kept = f"Audio kept for re-transcription ({'; '.join(reasons)}): {wav_path.name}"
         else:
             wav_path.unlink(missing_ok=True)
     footer = [f"Ended: {datetime.now():%d.%m.%Y %H:%M:%S}  ({clock(session.position)} of audio, "
               f"{tr.lines} lines, {st.drops} reconnection{'s' if st.drops != 1 else ''})"]
     if kept:
         footer.append(kept)
-    said = kept and not args.wav and redo == reasons    # "Audio kept for re-transcription (<reasons>)" says why
+    said = kept and not args.wav                    # "Audio kept for re-transcription (<reasons>)" already says why
     if reasons and not said:
         footer.append("Not complete: " + "; ".join(reasons))
     try:

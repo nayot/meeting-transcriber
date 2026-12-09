@@ -89,7 +89,8 @@ what the computer plays and mixes it with the microphone, so both sides are tran
 Use it with **headphones**: through speakers the microphone hears the call as well, so the other side would be in the
 mix twice, a moment apart. If the helper cannot start, nothing is recorded and it says why (start again without
 `--system` for the microphone alone). On a Mac older than 14.2, use BlackHole with a Multi-Output Device and
-`--device BlackHole` instead (that records the call only).
+`--device BlackHole` instead (that records the call only). While the microphone is gone (see below), the
+computer's sound of that time is lost too.
 
 ## Email
 
@@ -122,8 +123,8 @@ made; if Gmail does not answer, it says the email may have gone out (check Sent)
 | Bad key, no credit, bad request | Transcription stops with a loud message and a line in the transcript, but **recording goes on**; the `.wav` is kept for later (`--file`). |
 | The microphone disappears (unplugged, taken by another app) | It is reported, written in the transcript, and reopened every few seconds; the missing time is silence in the `.wav`, and later lines keep their true times. |
 | No sound at all from the start (muted; on a Mac, no microphone permission for the terminal) | A warning after 5 seconds. |
-| `--system`: the computer's sound stops (the helper fails) | Written in the transcript; the microphone goes on, and the capture is restarted every few seconds. The end line says how long the computer's sound was missing, and the email is marked incomplete. |
-| `--system`: only silence from the computer for 30 seconds | A hint on screen (nothing playing yet, or on a Mac no permission to record system audio). |
+| `--system`: the computer's sound stops (the helper fails) | Written in the transcript; the microphone goes on, and the capture is restarted every few seconds. The end line says how long the computer's sound was missing, the email is marked incomplete, and the `.wav` is kept. |
+| `--system`: only silence from the computer for 30 seconds | A hint on screen and in the transcript (nothing playing yet, or on a Mac no permission to record system audio). If it stays silent to the end, the transcript is marked incomplete and the `.wav` is kept. |
 | The disk is full | The `.wav` cannot grow: a warning, transcription goes on. The `.txt` cannot grow: transcription stops with a loud message (everything written so far stays). |
 | The email cannot be sent | Said at the end with the command to send it later; the transcript is not touched. A Gmail sign-in that is missing is reported when recording starts. |
 | `--file` on a `.wav` left by a crash | All of it is read, also the part its header does not count yet (the file is not changed). |

@@ -136,8 +136,8 @@ async def test_a_capture_that_breaks_is_noted_restarted_and_flagged_but_the_reco
     assert "system audio stopped (mac_tap: device went away); trying to restart it" in text, text
     assert "system audio is back" in text, text
     assert body(out / "m.txt")[:1] == LINES[:1], "the microphone was transcribed all along"
-    assert "Not complete: the computer's sound was missing for " in text, text
-    assert not (out / "m.wav").exists(), "re-transcribing the WAV would not bring it back: no safety copy kept"
+    assert "Audio kept for re-transcription (the computer's sound was missing for " in text, text
+    assert (out / "m.wav").exists(), "an incomplete transcript always keeps its audio"
     mail = (box / "m.eml").read_text(encoding="utf-8")
     assert "(incomplete)" in mail and "the computer's sound was missing" in mail
 

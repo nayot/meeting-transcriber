@@ -19,6 +19,7 @@ import collections
 import hashlib
 import os
 import platform
+import queue
 import shlex
 import shutil
 import signal
@@ -119,6 +120,10 @@ class Mixer:
         if over > 0:                              # the microphone is away or slower: drop the oldest
             del self.buf[:over]
             self.dropped += over
+
+    def clear(self) -> None:
+        """The microphone was away: what is held belongs to that time, not to the next chunk."""
+        del self.buf[:]
 
     def mix(self, mic: bytes) -> bytes:
         n = min(len(mic) // 2, len(self.buf))
@@ -248,6 +253,12 @@ class _Parec(_Capture):
         self.rate, self.path = rate, path
         self.sink = ""
         self.label = "sound output monitor"
+        for old in path.parent.glob(".*.system.raw"):           # left by a crash (a running one is written to)
+            try:
+                if time.time() - old.stat().st_mtime > 120:
+                    old.unlink()
+            except OSError:
+                pass
 
     def start(self, put, timeout: float) -> None:
         if not shutil.which("parec"):
@@ -398,17 +409,28 @@ class SystemSource:
         self.down_s = 0.0                         # how long the computer's sound was missing
         self._down_since: float | None = None
         self._gen = 0
+        self._closed = False
         self._heard = self._quiet_warned = False
         self._opened = self._last = 0.0
         self._loop: asyncio.AbstractEventLoop | None = None
         self._q: asyncio.Queue | None = None
         self._conv: Converter | None = None
+        self._worker = _Worker()
 
-    def open(self) -> None:
-        """Start the capture, in the event loop, before the recording begins. Raises SystemAudioError."""
+    @property
+    def never_heard(self) -> bool:
+        """Only silence from the computer since the start, for longer than QUIET_NOTICE_S."""
+        return self._quiet_warned and not self._heard
+
+    async def open(self) -> None:
+        """Start the capture before the recording begins. Raises SystemAudioError; Ctrl-C meanwhile stops it."""
         self._loop = asyncio.get_running_loop()
         self._q = asyncio.Queue()
-        self._start(FIRST_START_S)
+        try:
+            await self._worker.call(self._start, FIRST_START_S)
+        except asyncio.CancelledError:
+            self.close()
+            raise
         self._opened = time.monotonic()
 
     def _start(self, timeout: float) -> None:
@@ -421,6 +443,10 @@ class SystemSource:
             except RuntimeError:
                 pass                              # loop closed while stopping
         self.capture.start(put, timeout)
+        if self._closed:                          # stopped while this was starting: undo it
+            self.capture.stop()
+            self.capture.cleanup()
+            raise SystemAudioError("stopped")
         self._conv = Converter(*self.capture.fmt, self.rate)
         self._last = time.monotonic()
 
@@ -430,8 +456,9 @@ class SystemSource:
             while not stop.is_set():
                 if not live:
                     try:
-                        await asyncio.to_thread(self._start, RESTART_S)
-                    except SystemAudioError:
+                        await self._worker.call(self._start, RESTART_S)
+                    except SystemAudioError as e:
+                        self._down(str(e))        # also after an expected restart (a new output) that fails
                         await _pause(stop, RETRY_S)
                         continue
                     live = True
@@ -442,19 +469,22 @@ class SystemSource:
                 end = await self._pump(stop)
                 if stop.is_set():
                     break
-                await asyncio.to_thread(self.capture.stop)
+                await self._worker.call(self.capture.stop)
                 live = False
                 if end.quiet:
                     self.on_notice(end.text)
-                elif self._down_since is None:
-                    self._down_since = time.monotonic()
-                    self.on_problem(f"system audio stopped ({end.text}); trying to restart it")
+                else:
+                    self._down(end.text)
         except Exception as e:                    # never let it take the recording down
-            if self._down_since is None and not stop.is_set():
-                self._down_since = time.monotonic()
-                self.on_problem(f"system audio failed ({type(e).__name__}: {e})")
+            if not stop.is_set():
+                self._down(f"{type(e).__name__}: {e}", "system audio failed ({}); the microphone goes on")
         finally:
             self.close()
+
+    def _down(self, why: str, text: str = "system audio stopped ({}); trying to restart it") -> None:
+        if self._down_since is None:
+            self._down_since = time.monotonic()
+            self.on_problem(text.format(why))
 
     async def _pump(self, stop: asyncio.Event) -> _End:
         while not stop.is_set():
@@ -485,12 +515,13 @@ class SystemSource:
             self._heard = True
         elif time.monotonic() - self._opened >= QUIET_NOTICE_S:
             self._quiet_warned = True
-            self.on_notice("No sound from the computer yet. If the meeting is already talking: on a Mac, allow the "
-                           "terminal app in System Settings > Privacy & Security > Screen & System Audio Recording, "
-                           "then restart the terminal. Recording goes on.")
+            self.on_problem(f"no sound from the computer in the first {QUIET_NOTICE_S:.0f} s: nothing playing yet, "
+                            "or (on a Mac) the terminal may not record system audio: System Settings > Privacy & "
+                            "Security > Screen & System Audio Recording, then restart the terminal; recording goes on")
 
     def close(self) -> None:
         """Stop the helper and remove its file. Safe to call more than once."""
+        self._closed = True
         try:
             self.capture.stop()
         finally:
@@ -498,6 +529,50 @@ class SystemSource:
             if self._down_since is not None:
                 self.down_s += time.monotonic() - self._down_since
                 self._down_since = None
+
+
+def _settle(fut: asyncio.Future, ok: bool, value) -> None:
+    if not fut.done():                            # not if the waiting side was cancelled (Ctrl-C)
+        fut.set_result(value) if ok else fut.set_exception(value)
+
+
+def _call(job, loop: asyncio.AbstractEventLoop, fut: asyncio.Future) -> None:
+    fn, args = job
+    try:
+        r, ok = fn(*args), True
+    except BaseException as e:
+        r, ok = e, False
+    try:
+        loop.call_soon_threadsafe(_settle, fut, ok, r)
+    except RuntimeError:
+        pass                                      # the loop is gone
+
+
+async def in_thread(fn, *args):
+    """fn(*args) in a daemon thread. Unlike asyncio.to_thread, quitting never waits for it (building the helper)."""
+    loop = asyncio.get_running_loop()
+    fut = loop.create_future()
+    threading.Thread(target=_call, args=((fn, args), loop, fut), daemon=True).start()
+    return await fut
+
+
+class _Worker:
+    """One daemon thread that starts and stops the helpers, for the whole recording. It must outlive them: on Linux
+    a helper is ended when the thread that started it ends (PR_SET_PDEATHSIG)."""
+
+    def __init__(self) -> None:
+        self.jobs: queue.SimpleQueue = queue.SimpleQueue()
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self) -> None:
+        while True:
+            _call(*self.jobs.get())
+
+    async def call(self, fn, *args):
+        loop = asyncio.get_running_loop()
+        fut = loop.create_future()
+        self.jobs.put(((fn, args), loop, fut))
+        return await fut
 
 
 async def _pause(stop: asyncio.Event, seconds: float) -> None:

@@ -93,14 +93,14 @@ err = AudioDeviceCreateIOProcIDWithBlock(&procID, aggID, queue) { _, inData, _, 
         inter.withUnsafeBufferPointer { out.write(Data(buffer: $0)) }
     }
 }
-guard err == noErr, let procID else { cleanup(); fail("cannot create IO proc", err) }
+guard err == noErr, let ioProc = procID else { cleanup(); fail("cannot create IO proc", err) }
 
 print("FORMAT \(Int(fmt.mSampleRate)) \(channels)")
 fflush(stdout)
 
-err = AudioDeviceStart(aggID, procID)
+err = AudioDeviceStart(aggID, ioProc)
 guard err == noErr else {
-    AudioDeviceDestroyIOProcID(aggID, procID)
+    AudioDeviceDestroyIOProcID(aggID, ioProc)
     cleanup()
     fail("cannot start capture", err)
 }
@@ -109,10 +109,9 @@ guard err == noErr else {
 signal(SIGINT, SIG_IGN)
 signal(SIGTERM, SIG_IGN)
 let stop: () -> Void = {
-    AudioDeviceStop(aggID, procID)
-    AudioDeviceDestroyIOProcID(aggID, procID)
+    AudioDeviceStop(aggID, ioProc)
+    AudioDeviceDestroyIOProcID(aggID, ioProc)
     queue.sync {}
-    try? out.synchronize()
     try? out.close()
     cleanup()
     exit(0)

@@ -12,7 +12,8 @@ Versions follow semantic versioning; the version is set only in `pyproject.toml`
   - Windows: not supported yet.
 - The microphone stays the clock: a failing capture never stops or delays the recording. A failure is written in the
   transcript and the capture restarted every few seconds; the end line and the email say how long the computer's
-  sound was missing. If the capture cannot start, nothing is recorded and the reason is shown.
+  sound was missing, and the `.wav` is kept. Silence from the computer for the whole meeting (on a Mac: no
+  permission) is noted the same way. If the capture cannot start, nothing is recorded and the reason is shown.
 - No new Python dependency (mixing and resampling in plain Python). New on macOS for `--system`: `swiftc`.
 
 ## 1.1.0 — 9 Dec 2026
