@@ -1,6 +1,6 @@
 [project]
 name = "meeting-transcriber"
-version = "1.1.0"
+version = "1.2.0"
 description = "Command-line meeting transcriber: Thai and English with Soniox, written to a .txt as it goes, optional WAV"
 readme = "README.md"
 license = "MIT"

@@ -398,7 +398,8 @@ async def test_microphone_thread_handoff_and_reopen(monkeypatch):
 
 
 # --- the command (a real process; the "microphone" is a test WAV played in real time) --------------------------
-def cli(tmp_path, url, *args, wav_s=6.0, env_extra=None):
+def cli(tmp_path, url, *args, wav_s=6.0, env_extra=None, own_group=False):
+    """own_group: in its own process group, like a terminal's foreground job (Ctrl-C reaches the whole group)."""
     mic = tmp_path / "mic.wav"
     write_test_wav(mic, wav_s)
     env = {**{k: v for k, v in os.environ.items() if k != "EMAIL_TO"}, "SONIOX_API_KEY": "test-key",
@@ -406,7 +407,7 @@ def cli(tmp_path, url, *args, wav_s=6.0, env_extra=None):
            "TRANSCRIBER_NO_DOTENV": "1", **(env_extra or {})}
     out = tmp_path / "out"
     proc = subprocess.Popen([sys.executable, "-m", "transcriber", "-o", str(out), "-n", "m", *args], cwd=ROOT,
-                            env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                            env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=own_group)
     return proc, out
 
 

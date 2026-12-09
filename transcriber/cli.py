@@ -2,6 +2,7 @@
 
     transcribe                      # microphone -> transcripts/meeting-YYYYMMDD-HHMMSS.txt
     transcribe --wav                # ... and keep the recording as .wav
+    transcribe --system             # microphone + what the computer plays (a call heard in headphones)
     transcribe --file talk.wav      # transcribe a recording (e.g. one kept after a failure)
     transcribe --list-devices
     transcribe --email-setup        # once: sign in to Gmail; then each transcript is emailed to EMAIL_TO when you stop
@@ -87,6 +88,8 @@ def parse(argv=None) -> argparse.Namespace:
     p.add_argument("-n", "--name", help="file name without extension (default: meeting-YYYYMMDD-HHMMSS)")
     p.add_argument("--wav", action="store_true", help="keep the recording as a .wav next to the transcript")
     p.add_argument("-d", "--device", help="input device number or part of its name (see --list-devices)")
+    p.add_argument("-s", "--system", action="store_true", help="also record what the computer plays (Zoom, Meet in "
+                   "headphones), mixed with the microphone; macOS 14.2+ and Linux")
     p.add_argument("--list-devices", action="store_true", help="list the audio inputs and exit")
     p.add_argument("-f", "--file", type=Path, help="transcribe a WAV file instead of the microphone")
     p.add_argument("--speakers", action="store_true", help="label speakers (S1, S2, ...) and start a new line "
@@ -114,7 +117,15 @@ def new_stem(out: Path, name: str | None) -> str:
 
 async def run(args: argparse.Namespace, screen: Screen, ended: dict | None = None) -> int:
     """Record and transcribe. `ended` gets the transcript path, its line count and the email recipients."""
-    ended = {} if ended is None else ended
+    held: dict = {}
+    try:
+        return await _run(args, screen, {} if ended is None else ended, held)
+    finally:
+        if held.get("system") is not None:
+            held["system"].close()                  # the capture helper never outlives us
+
+
+async def _run(args: argparse.Namespace, screen: Screen, ended: dict, held: dict) -> int:
     key = os.environ.get("SONIOX_API_KEY", "").strip()
     if not key:
         screen.warn("SONIOX_API_KEY is missing. Put it in .env (copy .env.example) or the environment.")
@@ -153,6 +164,25 @@ async def run(args: argparse.Namespace, screen: Screen, ended: dict | None = Non
                 return 2
         stem = new_stem(out, args.name)
 
+    system = mixer = None
+    if args.system:
+        if is_file:
+            screen.warn("--system records what the computer plays during a meeting; it does not go with --file.")
+            return 2
+        from .system import Mixer, SystemAudioError, SystemSource, capture_for, in_thread
+        mixer = Mixer(rate)
+
+        def system_problem(text: str) -> None:
+            problem(text)                           # defined below, before the recording starts
+        try:
+            capture = await in_thread(capture_for, rate, out / f".{stem}.system.raw", screen.line)    # may build
+            system = held["system"] = SystemSource(rate, capture, mixer.add, system_problem, screen.warn)
+            await system.open()
+        except SystemAudioError as e:
+            screen.warn(f"Cannot record the computer's sound: {e}. Nothing was recorded; start again without "
+                        "--system to record the microphone only.")
+            return 2
+
     txt = out / f"{stem}.txt"
     ended["txt"] = txt
     wav_path = out / f"{stem}.wav"
@@ -163,6 +193,8 @@ async def run(args: argparse.Namespace, screen: Screen, ended: dict | None = Non
     if not is_file:
         info.append(f"Audio: {wav_path.name}" if args.wav else
                     f"Audio: safety copy {wav_path.name}, deleted after a clean finish")
+    if system is not None:
+        info.append(f"Input: microphone + computer sound ({system.capture.label})")
     tr = Transcript(txt, started, f"Meeting transcript ({stem})", info)
     tr.on_line = lambda text: screen.line(text)
 
@@ -186,6 +218,8 @@ async def run(args: argparse.Namespace, screen: Screen, ended: dict | None = Non
 
     def on_audio(pcm: bytes) -> None:
         nonlocal disk_failed
+        if mixer is not None:
+            pcm = mixer.mix(pcm)                    # the computer's sound for the same moment
         if wav is not None and not disk_failed:
             try:
                 wav.write(pcm)                      # disk first...
@@ -204,6 +238,13 @@ async def run(args: argparse.Namespace, screen: Screen, ended: dict | None = Non
         except (AttributeError, NotImplementedError, RuntimeError, ValueError):
             pass                                    # Windows: Ctrl-C arrives as KeyboardInterrupt / cancellation
 
+    def problem(text: str) -> None:                 # in the transcript and on screen
+        try:
+            tr.note(session.position, text)
+        except (OSError, ValueError):
+            pass                                    # the warning below still shows
+        screen.warn(text[:1].upper() + text[1:])
+
     if is_file:
         source = audio.FileSource(args.file, on_audio, wait_room=session.wait_room)
         screen.line(f"Transcribing {args.file.name} ({clock(source.duration)}) → {txt}")
@@ -211,12 +252,6 @@ async def run(args: argparse.Namespace, screen: Screen, ended: dict | None = Non
         source = audio.FileSource(Path(test_mic), on_audio, live=True)
         screen.line(f"Recording (test input) → {txt}")
     else:
-        def mic_problem(text: str) -> None:
-            try:
-                tr.note(session.position, text)
-            except (OSError, ValueError):
-                pass                                # the warning below still shows
-            screen.warn(text[:1].upper() + text[1:])
         def mic_gap(samples: int) -> None:      # the microphone was away: silence in the WAV, a jump for Soniox
             nonlocal disk_failed
             if wav is not None and not disk_failed:
@@ -227,8 +262,11 @@ async def run(args: argparse.Namespace, screen: Screen, ended: dict | None = Non
                     disk_failed = True
                     screen.warn(f"Cannot write the WAV ({e}); transcribing without a recording.")
             session.skip(samples)
-        source = audio.MicSource(device, rate, on_audio, mic_problem, mic_gap, screen.warn)
-        screen.line(f"Recording → {txt}{'  +  ' + wav_path.name if args.wav else ''}   (Ctrl-C to stop)")
+            if mixer is not None:
+                mixer.clear()                   # the computer's sound of that time is lost with it (README)
+        source = audio.MicSource(device, rate, on_audio, problem, mic_gap, screen.warn)
+        screen.line(f"Recording{' microphone + computer sound' if system else ''} → {txt}"
+                    f"{'  +  ' + wav_path.name if args.wav else ''}   (Ctrl-C to stop)")
 
     mail_to: list[str] = []
     if not args.no_email and os.environ.get("EMAIL_TO", "").strip():
@@ -247,6 +285,7 @@ async def run(args: argparse.Namespace, screen: Screen, ended: dict | None = Non
 
     session.start()
     src_task = asyncio.create_task(source.run(stop))
+    sys_task = asyncio.create_task(system.run(stop)) if system is not None else None
     stopper = asyncio.create_task(stop.wait())
     try:
         await asyncio.wait({src_task, stopper}, return_when=asyncio.FIRST_COMPLETED)
@@ -260,10 +299,12 @@ async def run(args: argparse.Namespace, screen: Screen, ended: dict | None = Non
             loop.remove_signal_handler(getattr(signal, sig))   # a second Ctrl-C quits at once
         except Exception:
             pass
-    try:
-        await asyncio.wait_for(src_task, 5)
-    except BaseException:
-        pass
+    for task in (src_task, sys_task):
+        if task is not None:
+            try:
+                await asyncio.wait_for(task, 5)
+            except BaseException:
+                pass
     stopper.cancel()
     screen.status(f"Finishing: waiting for the last words… (Ctrl-C again to quit now)")
     try:
@@ -280,6 +321,12 @@ async def run(args: argparse.Namespace, screen: Screen, ended: dict | None = Non
         reasons.append(f"{st.lost_s:.0f} s of audio was not transcribed")
     if session.unconfirmed_s > 2 and not st.fatal:
         reasons.append(f"the last {session.unconfirmed_s:.0f} s may be missing from the transcript")
+    if system is not None:
+        system.close()
+        if system.down_s >= 1:
+            reasons.append(f"the computer's sound was missing for {system.down_s:.0f} s")
+        elif system.never_heard:
+            reasons.append("there was no sound from the computer at all")
     if wav is not None:
         try:
             wav.close()

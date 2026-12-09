@@ -2,6 +2,20 @@
 
 Versions follow semantic versioning; the version is set only in `pyproject.toml`.
 
+## 1.2.0 — 9 Dec 2026
+- `--system` (`-s`): also record what the computer plays (an online meeting in headphones) and mix it with the
+  microphone, so both sides are transcribed and in the `.wav`. Adapted from nayot/meetingRecorder.
+  - macOS 14.2+: a Core Audio process tap; `transcriber/mac_tap.swift` is built once with `swiftc` into
+    `~/.cache/meeting-transcriber` and streams to the app through a pipe, so it ends with the app.
+  - Linux: the default output's monitor through `parec` (into a file, read as it grows); a new output (headphones
+    plugged in) is followed.
+  - Windows: not supported yet.
+- The microphone stays the clock: a failing capture never stops or delays the recording. A failure is written in the
+  transcript and the capture restarted every few seconds; the end line and the email say how long the computer's
+  sound was missing, and the `.wav` is kept. Silence from the computer for the whole meeting (on a Mac: no
+  permission) is noted the same way. If the capture cannot start, nothing is recorded and the reason is shown.
+- No new Python dependency (mixing and resampling in plain Python). New on macOS for `--system`: `swiftc`.
+
 ## 1.1.0 — 9 Dec 2026
 - `transcribe.sh`: run the app from any folder (macOS, Linux). Link it into a working folder and the transcript
   (and the `.wav`) land in that folder.

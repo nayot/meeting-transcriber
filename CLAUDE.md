@@ -21,6 +21,8 @@ transcriber/cli.py         the command: options, .env, terminal, stop and the en
 transcriber/session.py     Soniox WebSocket: buffer, resend after a reconnect, fatal errors, keepalive, stop
 transcriber/transcript.py  the .txt: word by word, label fixed in place, notes, fsync
 transcriber/audio.py       MicSource (reopen when it disappears), FileSource, device list
+transcriber/system.py      --system: the computer's sound (macOS tap helper / Linux parec), Converter, Mixer
+transcriber/mac_tap.swift  macOS 14.2+ Core Audio tap; prints FORMAT, then float32 on stdout; built once by swiftc
 transcriber/wav.py         WAV valid while recording; repair()
 transcriber/mail.py        email the finished transcript via Gmail (OAuth, gmail.send); Google libraries imported lazily
 transcribe.sh              launcher for a symlink in any folder: uv run --project <app> transcribe -o "$PWD"
@@ -33,6 +35,12 @@ Semantic versioning, set only in `pyproject.toml` (`uv lock` after a bump). Each
 `CHANGELOG.md`, tag `vX.Y.Z` on the merged commit. `test_one_version_everywhere` checks they agree.
 
 ## Status
+
+- 09.12.2026 — **v1.2.0** `--system`: the computer's sound mixed into the microphone (mic is the clock; Mixer holds
+  up to 1 s of system audio). macOS via the Core Audio tap helper (stdout pipe), Linux via parec into a hidden file
+  beside the transcript (follows a changed default sink), Windows refused. Tested with a fake tap helper and fake
+  pactl/parec (57 tests). **Not yet run with a real tap or parec**: the Swift helper was changed (stdout instead of a
+  file) and never compiled here.
 
 - 09.12.2026 — **v1.1.0** `transcribe.sh` launcher (output to the working folder) and email after stopping (Gmail
   OAuth, send-only token in `~/.config/meeting-transcriber`; `--email-setup`, `--email x.txt`, `--no-email`). Email
