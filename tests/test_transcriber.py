@@ -684,6 +684,7 @@ def test_a_named_settings_file_is_the_only_one_read_and_real_variables_still_win
     assert os.environ["SONIOX_MODEL"] == "stt-from-file"
     assert os.environ["SONIOX_API_KEY"] == "real-variable"
     assert "OUTPUT_DIR" not in os.environ, "the working folder's .env is not read when a settings file is named"
+    assert "OTHER_TOOL_PASSWORD" not in os.environ, "another tool's secrets in its file are not loaded"
 
     monkeypatch.setattr(os, "environ", {})                  # without it: the working folder's .env, as before
     c.load_env()

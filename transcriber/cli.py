@@ -26,6 +26,8 @@ from .transcript import Transcript, clock
 from .wav import WavWriter, repair
 
 REPO = Path(__file__).resolve().parent.parent
+# What the app reads from a TRANSCRIBER_ENV_FILE; another tool's passwords and keys in it are left alone.
+OWN_SETTINGS = ("SONIOX_", "TRANSCRIBER_", "GMAIL_", "OUTPUT_DIR", "EMAIL_TO")
 
 
 def env_files() -> list[Path]:
@@ -40,6 +42,7 @@ def load_env() -> None:
     """KEY=value lines from the settings files (env_files); real environment variables win."""
     if os.environ.get("TRANSCRIBER_NO_DOTENV"):
         return
+    shared = bool(os.environ.get("TRANSCRIBER_ENV_FILE", "").strip())   # another tool's file: only our settings
     for p in env_files():
         if not p.is_file():
             if os.environ.get("TRANSCRIBER_ENV_FILE", "").strip():
@@ -50,8 +53,11 @@ def load_env() -> None:
             if not line or line.startswith("#") or "=" not in line:
                 continue
             k, v = line.split("=", 1)
+            k = k.strip()
+            if shared and not k.startswith(OWN_SETTINGS):
+                continue
             v = v.split(" #", 1)[0].strip().strip('"').strip("'")
-            os.environ.setdefault(k.strip(), v)
+            os.environ.setdefault(k, v)
 
 
 class Screen:
