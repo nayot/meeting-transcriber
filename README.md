@@ -1,0 +1,92 @@
+# meeting-transcriber
+
+A command-line meeting transcriber for **Thai and English**. It listens to the microphone, sends the audio to
+[Soniox](https://soniox.com) real-time speech-to-text, and writes each language as it was spoken (no translation)
+into a `.txt` file with time stamps, **word by word as it is heard**. If the program, the laptop or the network
+fails, what was already heard is on disk, and the audio is kept so the rest can be transcribed later.
+
+Built from the Soniox engine of [live-captions](https://github.com/nayot/live-captions).
+
+```
+Meeting transcript (meeting-20261209-140512)
+Started: 09.12.2026 14:05:12
+Soniox stt-rt-v6, languages th,en
+Audio: safety copy meeting-20261209-140512.wav, deleted after a clean finish
+
+[14:05:15 | 00:00:03] TH: สวัสดีครับทุกคน วันนี้เราคุยเรื่อง data center
+[14:05:21 | 00:00:09] EN: Let's start with the schedule.
+[14:07:40 | 00:02:28] --- connection to Soniox lost (ConnectionClosedError); reconnecting, audio is kept ---
+[14:07:42 | 00:02:30] --- reconnected; resending the last 3 s of audio ---
+...
+
+Ended: 09.12.2026 14:55:01  (00:49:49 of audio, 212 lines, 1 reconnection)
+```
+
+Each line has the clock time, the time into the recording (matches the `.wav`) and the language most of its
+letters are in (`TH` / `EN`; Thai sentences keep their English terms).
+
+## Install
+
+Needs [uv](https://docs.astral.sh/uv/) and a Soniox API key.
+
+```
+git clone https://github.com/nayot/meeting-transcriber.git
+cd meeting-transcriber
+cp .env.example .env          # put your SONIOX_API_KEY in it
+uv sync
+```
+
+macOS and Windows: nothing else (the audio library comes with `sounddevice`). Linux: `sudo apt install libportaudio2`.
+The first run on macOS asks for microphone permission for the terminal.
+
+## Use
+
+```
+uv run transcribe                       # microphone → transcripts/meeting-YYYYMMDD-HHMMSS.txt; Ctrl-C to stop
+uv run transcribe --wav                 # ... and keep the recording (.wav, about 115 MB per hour)
+uv run transcribe -n board-meeting      # choose the file name
+uv run transcribe --speakers            # label speakers S1, S2, ... (new line when the speaker changes)
+uv run transcribe --list-devices        # the inputs; then --device 3 or --device "USB"
+uv run transcribe --terms terms.txt     # names and terms to recognise, one per line
+uv run transcribe --file talk.wav       # transcribe a recording (16-bit WAV)
+uv run transcribe --repair x.wav        # fix a WAV left by a crash (makes the last seconds playable)
+```
+
+Press **Ctrl-C** once to stop: it waits a few seconds for the last words, writes the end line and tidies up.
+Press it twice to quit at once (nothing already written is lost).
+
+**Online meetings** (Zoom, Meet, Teams): a microphone hears only the room. To transcribe the other participants,
+record the computer's sound with a loopback input and choose it with `--device`: on macOS e.g. BlackHole (with a
+Multi-Output Device so you still hear the call), on Windows "Stereo Mix" or VB-Cable.
+
+## What it does when things go wrong
+
+| Problem | What happens |
+|---|---|
+| The program crashes, is killed or the terminal is closed | Every finished word is already in the `.txt` (written and flushed word by word, synced to disk every 2 s). The audio stays as `.wav`; `--repair` fixes its last seconds. |
+| The network or Soniox drops | It reconnects by itself and resends the audio Soniox had not finished, so no words are lost. Up to 10 minutes of outage are covered; a longer one is marked in the transcript and the `.wav` is kept. |
+| No internet when you start | Said at once; recording goes on and the audio is sent when Soniox can be reached (up to 10 minutes of it). With `--file`, it gives up after 2 minutes. |
+| Soniox ends the stream by itself (a time limit) | It reconnects and carries on. |
+| A long quiet stretch (a break) | Nothing special: it is not taken for an outage. |
+| Bad key, no credit, bad request | Transcription stops with a loud message and a line in the transcript, but **recording goes on**; the `.wav` is kept for later (`--file`). |
+| The microphone disappears (unplugged, taken by another app) | It is reported, written in the transcript, and reopened every few seconds; the missing time is silence in the `.wav`, and later lines keep their true times. |
+| No sound at all from the start (muted; on a Mac, no microphone permission for the terminal) | A warning after 5 seconds. |
+| The disk is full | The `.wav` cannot grow: a warning, transcription goes on. The `.txt` cannot grow: transcription stops with a loud message (everything written so far stays). |
+| `--file` on a `.wav` left by a crash | All of it is read, also the part its header does not count yet (the file is not changed). |
+
+Without `--wav`, the audio is still written to a safety copy while recording. It is deleted after a clean finish and
+**kept** whenever the transcript may be incomplete (the end line says why). To finish such a meeting:
+`uv run transcribe --file transcripts/meeting-....wav`.
+
+## Privacy and cost
+
+Audio is sent to Soniox for transcription. Transcripts and recordings stay in `transcripts/` on your computer (not
+committed: see `.gitignore`). Soniox bills per hour of streamed audio for the model in `.env`.
+
+## Development
+
+```
+uv run pytest -q     # a fake Soniox server and a test WAV: no account, no microphone, no billing
+```
+
+MIT License, © 2026 Nayot Kurukitkoson.

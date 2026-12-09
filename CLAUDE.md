@@ -1,0 +1,42 @@
+# CLAUDE.md — meeting-transcriber
+
+Command-line meeting transcriber: microphone (or a WAV) → Soniox real-time → Thai / English `.txt` written word by
+word, optional `.wav`. Built from live-captions' Soniox engine (9 Dec 2026).
+
+## Rules for this repo (public)
+
+- **Public.** Never commit `.env`, keys, transcripts, recordings, meeting names or people's names. Test data is made
+  up (`tests/fake_soniox.py`).
+- **Never lose what was heard.** Words are written and flushed as they become final; audio goes to disk before the
+  network; anything that may leave the transcript incomplete keeps the WAV and says so in the end line. A display
+  error must never stop recording.
+- Real Soniox costs money: tests use the fake server. A live check runs on the owner's laptop, by hand.
+- Cross-platform (macOS, Windows, Linux). Audio capture is `sounddevice` (PortAudio); its callback thread only hands
+  bytes to the event loop.
+
+## Layout
+
+```
+transcriber/cli.py         the command: options, .env, terminal, stop and the end line, keep or delete the WAV
+transcriber/session.py     Soniox WebSocket: buffer, resend after a reconnect, fatal errors, keepalive, stop
+transcriber/transcript.py  the .txt: word by word, label fixed in place, notes, fsync
+transcriber/audio.py       MicSource (reopen when it disappears), FileSource, device list
+transcriber/wav.py         WAV valid while recording; repair()
+tests/                     fake Soniox server + tests (uv run pytest -q)
+```
+
+## Versions
+
+Semantic versioning, set only in `pyproject.toml` (`uv lock` after a bump). Each release: bump, add the top entry of
+`CHANGELOG.md`, tag `vX.Y.Z` on the merged commit. `test_one_version_everywhere` checks they agree.
+
+## Status
+
+- 09.12.2026 — **v1.0.0** written and tested with the fake Soniox server and a fake microphone (28 tests: words and
+  labels, drop and resend, long outage, offline start, long silence, zero-length tokens, disk full, bad key (in a reply or at the handshake), Soniox
+  ending a stream, long files, microphone gap times, crashed WAVs, Ctrl-C, SIGKILL, microphone reopen and muted
+  microphone). **Not yet run with real Soniox
+  or a real microphone** (no PortAudio or key where it was built). Unverified against Soniox: how much faster than
+  real time a backlog may be resent (2x used; `--speed`), and whether `start_ms` counts from each connection's
+  first audio (assumed), and whether `final_audio_proc_ms` moves through silence (the code works either way).
+  Not run on macOS or Windows.
