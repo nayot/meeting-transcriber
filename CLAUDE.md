@@ -21,7 +21,7 @@ transcriber/cli.py         the command: options, .env / TRANSCRIBER_ENV_FILE, te
 transcriber/session.py     Soniox WebSocket: buffer, resend after a reconnect, fatal errors, keepalive, stop
 transcriber/transcript.py  the .txt: word by word, label fixed in place, notes, fsync
 transcriber/audio.py       MicSource (reopen when it disappears), FileSource, device list
-transcriber/system.py      --system: the computer's sound (macOS tap helper / Linux parec), Converter, Mixer
+transcriber/system.py      the computer's sound, on by default, --mic-only leaves it out (macOS tap helper / Linux parec), Converter, Mixer
 transcriber/mac_tap.swift  macOS 14.2+ Core Audio tap; prints FORMAT, then float32 on stdout; built once by swiftc
 transcriber/wav.py         WAV valid while recording; repair()
 transcriber/mail.py        email the finished transcript via Gmail (OAuth, gmail.send); Google libraries imported lazily
@@ -35,6 +35,11 @@ Semantic versioning, set only in `pyproject.toml` (`uv lock` after a bump). Each
 `CHANGELOG.md`, tag `vX.Y.Z` on the merged commit. `test_one_version_everywhere` checks they agree.
 
 ## Status
+
+- 16.12.2026 — **v1.4.0** the computer's sound is on by default; `--mic-only` turns it off, `--system` insists on it.
+  By default a failed start falls back to the microphone and silence is not "incomplete". Run by the owner
+  with real sound on macOS 15.7 (works); Linux `parec` not yet run for real. Known: `test_killed_process…` fails on
+  macOS (2.1 s of audio in the WAV, expects > 2.5 s), also on v1.3.0.
 
 - 09.12.2026 — **v1.3.0** `TRANSCRIBER_ENV_FILE`: settings from another tool's file only (for nk-work-kit's
   `record-meeting` skill, which runs a pinned tag with `uvx`); Gmail paths relative to it (60 tests). Run end to

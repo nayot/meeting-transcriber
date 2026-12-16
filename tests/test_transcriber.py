@@ -399,7 +399,10 @@ async def test_microphone_thread_handoff_and_reopen(monkeypatch):
 
 # --- the command (a real process; the "microphone" is a test WAV played in real time) --------------------------
 def cli(tmp_path, url, *args, wav_s=6.0, env_extra=None, own_group=False):
-    """own_group: in its own process group, like a terminal's foreground job (Ctrl-C reaches the whole group)."""
+    """own_group: in its own process group, like a terminal's foreground job (Ctrl-C reaches the whole group).
+    Microphone only unless the test sets up the computer's sound: never this machine's real sound."""
+    if not {"TRANSCRIBER_TEST_SYSTEM", "FAKE_SINK_FILE"} & set(env_extra or {}) and "--system" not in args:
+        args = ("--mic-only", *args)
     mic = tmp_path / "mic.wav"
     write_test_wav(mic, wav_s)
     env = {**{k: v for k, v in os.environ.items() if k != "EMAIL_TO"}, "SONIOX_API_KEY": "test-key",

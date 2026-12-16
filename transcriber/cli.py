@@ -1,8 +1,8 @@
 """transcribe: record a meeting and write a Thai / English transcript as it goes.
 
-    transcribe                      # microphone -> transcripts/meeting-YYYYMMDD-HHMMSS.txt
+    transcribe                      # microphone + what the computer plays -> transcripts/meeting-YYYYMMDD-HHMMSS.txt
     transcribe --wav                # ... and keep the recording as .wav
-    transcribe --system             # microphone + what the computer plays (a call heard in headphones)
+    transcribe --mic-only           # the microphone alone (a meeting in the room)
     transcribe --file talk.wav      # transcribe a recording (e.g. one kept after a failure)
     transcribe --list-devices
     transcribe --email-setup        # once: sign in to Gmail; then each transcript is emailed to EMAIL_TO when you stop
@@ -104,8 +104,12 @@ def parse(argv=None) -> argparse.Namespace:
     p.add_argument("-n", "--name", help="file name without extension (default: meeting-YYYYMMDD-HHMMSS)")
     p.add_argument("--wav", action="store_true", help="keep the recording as a .wav next to the transcript")
     p.add_argument("-d", "--device", help="input device number or part of its name (see --list-devices)")
-    p.add_argument("-s", "--system", action="store_true", help="also record what the computer plays (Zoom, Meet in "
-                   "headphones), mixed with the microphone; macOS 14.2+ and Linux")
+    both = p.add_mutually_exclusive_group()         # neither: args.system is None, "if it can be recorded"
+    both.add_argument("-m", "--mic-only", dest="system", action="store_const", const=False, help="record the "
+                      "microphone alone (default: also what the computer plays, e.g. a call in headphones; macOS "
+                      "14.2+ and Linux)")
+    both.add_argument("-s", "--system", dest="system", action="store_const", const=True, help="insist on the "
+                      "computer's sound: do not start without it, and mark the transcript incomplete if it is silent")
     p.add_argument("--list-devices", action="store_true", help="list the audio inputs and exit")
     p.add_argument("-f", "--file", type=Path, help="transcribe a WAV file instead of the microphone")
     p.add_argument("--speakers", action="store_true", help="label speakers (S1, S2, ...) and start a new line "
@@ -181,23 +185,36 @@ async def _run(args: argparse.Namespace, screen: Screen, ended: dict, held: dict
         stem = new_stem(out, args.name)
 
     system = mixer = None
-    if args.system:
-        if is_file:
-            screen.warn("--system records what the computer plays during a meeting; it does not go with --file.")
-            return 2
+    insist = args.system is True                    # --system; without it the computer's sound is recorded if possible
+    no_system = ""                                  # why the computer's sound is not recorded, when it was tried
+    if insist and is_file:
+        screen.warn("--system records what the computer plays during a meeting; it does not go with --file.")
+        return 2
+    if args.system is not False and not is_file:
         from .system import Mixer, SystemAudioError, SystemSource, capture_for, in_thread
         mixer = Mixer(rate)
 
         def system_problem(text: str) -> None:
             problem(text)                           # defined below, before the recording starts
+
+        def system_quiet(text: str) -> None:        # normal for a meeting in the room, unless --system was asked for
+            problem(text) if insist else screen.warn(text[:1].upper() + text[1:])
         try:
             capture = await in_thread(capture_for, rate, out / f".{stem}.system.raw", screen.line)    # may build
-            system = held["system"] = SystemSource(rate, capture, mixer.add, system_problem, screen.warn)
+            system = held["system"] = SystemSource(rate, capture, mixer.add, system_problem, screen.warn,
+                                                    system_quiet)
             await system.open()
         except SystemAudioError as e:
-            screen.warn(f"Cannot record the computer's sound: {e}. Nothing was recorded; start again without "
-                        "--system to record the microphone only.")
-            return 2
+            if insist:
+                screen.warn(f"Cannot record the computer's sound: {e}. Nothing was recorded; start again with "
+                            "--mic-only to record the microphone only.")
+                return 2
+            if system is not None:
+                system.close()
+            system = mixer = None
+            no_system = str(e)
+            screen.warn(f"Cannot record the computer's sound: {e}. Recording the MICROPHONE ONLY: the other side of "
+                        "a call in headphones will be missing. (--mic-only skips this.)")
 
     txt = out / f"{stem}.txt"
     ended["txt"] = txt
@@ -211,6 +228,8 @@ async def _run(args: argparse.Namespace, screen: Screen, ended: dict, held: dict
                     f"Audio: safety copy {wav_path.name}, deleted after a clean finish")
     if system is not None:
         info.append(f"Input: microphone + computer sound ({system.capture.label})")
+    elif no_system:
+        info.append(f"Input: microphone only (the computer's sound could not be recorded: {no_system})")
     tr = Transcript(txt, started, f"Meeting transcript ({stem})", info)
     tr.on_line = lambda text: screen.line(text)
 
@@ -281,7 +300,7 @@ async def _run(args: argparse.Namespace, screen: Screen, ended: dict, held: dict
             if mixer is not None:
                 mixer.clear()                   # the computer's sound of that time is lost with it (README)
         source = audio.MicSource(device, rate, on_audio, problem, mic_gap, screen.warn)
-        screen.line(f"Recording{' microphone + computer sound' if system else ''} → {txt}"
+        screen.line(f"Recording{' microphone + computer sound' if system else ' microphone only'} → {txt}"
                     f"{'  +  ' + wav_path.name if args.wav else ''}   (Ctrl-C to stop)")
 
     mail_to: list[str] = []
@@ -341,7 +360,7 @@ async def _run(args: argparse.Namespace, screen: Screen, ended: dict, held: dict
         system.close()
         if system.down_s >= 1:
             reasons.append(f"the computer's sound was missing for {system.down_s:.0f} s")
-        elif system.never_heard:
+        elif system.never_heard and insist:
             reasons.append("there was no sound from the computer at all")
     if wav is not None:
         try:
@@ -379,6 +398,8 @@ async def _run(args: argparse.Namespace, screen: Screen, ended: dict, held: dict
         (screen.warn if reasons else screen.line)(kept)
     if reasons and not said:
         screen.warn("Not complete: " + "; ".join(reasons))
+    if system is not None and system.never_heard and not insist:
+        screen.line("No sound came from the computer: only the microphone is in the transcript.")
     return 1 if st.fatal else 0
 
 
