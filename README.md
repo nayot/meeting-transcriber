@@ -1,6 +1,7 @@
 # meeting-transcriber
 
-A command-line meeting transcriber for **Thai and English**. It listens to the microphone, sends the audio to
+A command-line meeting transcriber for **Thai and English**. It listens to the microphone and
+to what the computer plays (an online call in headphones), sends the audio to
 [Soniox](https://soniox.com) real-time speech-to-text, and writes each language as it was spoken (no translation)
 into a `.txt` file with time stamps, **word by word as it is heard**. If the program, the laptop or the network
 fails, what was already heard is on disk, and the audio is kept so the rest can be transcribed later.
@@ -42,9 +43,9 @@ The first run on macOS asks for microphone permission for the terminal.
 ## Use
 
 ```
-uv run transcribe                       # microphone → transcripts/meeting-YYYYMMDD-HHMMSS.txt; Ctrl-C to stop
+uv run transcribe                       # microphone + computer sound → transcripts/meeting-YYYYMMDD-HHMMSS.txt; Ctrl-C to stop
 uv run transcribe --wav                 # ... and keep the recording (.wav, about 115 MB per hour)
-uv run transcribe --system              # microphone + what the computer plays (an online call in headphones)
+uv run transcribe --mic-only            # the microphone alone (a meeting in the room); short: -m
 uv run transcribe -n board-meeting      # choose the file name
 uv run transcribe --speakers            # label speakers S1, S2, ... (new line when the speaker changes)
 uv run transcribe --list-devices        # the inputs; then --device 3 or --device "USB"
@@ -77,25 +78,26 @@ relative to its folder. Real environment variables still win. The `record-meetin
 Press **Ctrl-C** once to stop: it waits a few seconds for the last words, writes the end line and tidies up.
 Press it twice to quit at once (nothing already written is lost).
 
-### Online meetings in headphones (`--system`)
+### The computer's sound (on by default; `--mic-only` leaves it out)
 
-On Zoom, Google Meet or Teams with headphones, the microphone hears only you. `--system` (or `-s`) also records
-what the computer plays and mixes it with the microphone, so both sides are transcribed (and are in the `.wav`):
+On Zoom, Google Meet or Teams with headphones, the microphone hears only you. So the app also records
+what the computer plays and mixes it with the microphone: both sides are transcribed (and are in the `.wav`).
 
-```
-./transcribe --system --wav
-```
+| Option | The computer's sound |
+|---|---|
+| (none) | recorded if possible; if it cannot start, a warning, and the microphone alone is recorded |
+| `--mic-only` (`-m`) | not recorded: for a meeting in the room, or a call through speakers |
+| `--system` (`-s`) | required: without it nothing is recorded, and a computer silent to the end marks the transcript incomplete |
 
 | Computer | How | Needs |
 |---|---|---|
 | macOS 14.2 or later | a Core Audio tap of all the sound the Mac plays; follows whatever output you use (headphones, AirPods, speakers) | Xcode command line tools (`xcode-select --install`) for `swiftc`: a small helper is built once into `~/.cache/meeting-transcriber` (up to a minute). The first time, macOS asks to let your terminal app record system audio; if you said no, allow it under **System Settings > Privacy & Security > Screen & System Audio Recording** and restart the terminal. |
 | Linux | the monitor of the default sound output (PulseAudio or PipeWire), recorded with `parec`; follows a new output (headphones plugged in) by itself | `sudo apt install pulseaudio-utils` |
-| Windows | not yet | route the call through VB-Cable and record that with `--device` (the call only, not your microphone) |
+| Windows | not yet | route the call through VB-Cable and record that with `--mic-only --device` (the call only, not your microphone) |
 
 Use it with **headphones**: through speakers the microphone hears the call as well, so the other side would be in the
-mix twice, a moment apart. If the helper cannot start, nothing is recorded and it says why (start again without
-`--system` for the microphone alone). On a Mac older than 14.2, use BlackHole with a Multi-Output Device and
-`--device BlackHole` instead (that records the call only). While the microphone is gone (see below), the
+mix twice, a moment apart (use `--mic-only` then). On a Mac older than 14.2, use BlackHole with a Multi-Output Device and
+`--mic-only --device BlackHole` instead (that records the call only). While the microphone is gone (see below), the
 computer's sound of that time is lost too.
 
 ## Email
@@ -129,8 +131,9 @@ made; if Gmail does not answer, it says the email may have gone out (check Sent)
 | Bad key, no credit, bad request | Transcription stops with a loud message and a line in the transcript, but **recording goes on**; the `.wav` is kept for later (`--file`). |
 | The microphone disappears (unplugged, taken by another app) | It is reported, written in the transcript, and reopened every few seconds; the missing time is silence in the `.wav`, and later lines keep their true times. |
 | No sound at all from the start (muted; on a Mac, no microphone permission for the terminal) | A warning after 5 seconds. |
-| `--system`: the computer's sound stops (the helper fails) | Written in the transcript; the microphone goes on, and the capture is restarted every few seconds. The end line says how long the computer's sound was missing, the email is marked incomplete, and the `.wav` is kept. |
-| `--system`: only silence from the computer for 30 seconds | A hint on screen and in the transcript (nothing playing yet, or on a Mac no permission to record system audio). If it stays silent to the end, the transcript is marked incomplete and the `.wav` is kept. |
+| The computer's sound cannot be recorded at the start | A warning, and the microphone alone is recorded (the top of the transcript says so). With `--system`: nothing is recorded, and it says why. |
+| The computer's sound stops (the helper fails) | Written in the transcript; the microphone goes on, and the capture is restarted every few seconds. The end line says how long the computer's sound was missing, the email is marked incomplete, and the `.wav` is kept. |
+| Only silence from the computer for 30 seconds | A hint on screen (nothing playing yet, or on a Mac no permission to record system audio), and again at the end if it stayed silent. With `--system` the hint is also in the transcript, and if it stays silent to the end, the transcript is marked incomplete and the `.wav` is kept. |
 | The disk is full | The `.wav` cannot grow: a warning, transcription goes on. The `.txt` cannot grow: transcription stops with a loud message (everything written so far stays). |
 | The email cannot be sent | Said at the end with the command to send it later; the transcript is not touched. A Gmail sign-in that is missing is reported when recording starts. |
 | `--file` on a `.wav` left by a crash | All of it is read, also the part its header does not count yet (the file is not changed). |
@@ -151,7 +154,7 @@ to that address through your Gmail account. Soniox bills per hour of streamed au
 uv run pytest -q     # a fake Soniox server and a test WAV: no account, no microphone, no billing
 ```
 
-`--system` is tested with stand-ins: `tests/fake_tap.py` speaks the macOS helper's protocol and
+The computer's sound is tested with stand-ins: `tests/fake_tap.py` speaks the macOS helper's protocol and
 `tests/fake_pulse.py` plays `pactl` and `parec`.
 
 MIT License, © 2026 Nayot Kurukitkoson.

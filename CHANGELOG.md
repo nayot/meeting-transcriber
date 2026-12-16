@@ -2,6 +2,15 @@
 
 Versions follow semantic versioning; the version is set only in `pyproject.toml`.
 
+## 1.4.0 — 16 Dec 2026
+- The computer's sound is now recorded **by default**, mixed with the microphone. New `--mic-only` (`-m`) records the
+  microphone alone.
+- If the computer's sound cannot be recorded (Windows, an older Mac, no `swiftc` or `parec`), the microphone alone is
+  recorded, with a warning and a line at the top of the transcript. A computer that stays silent (a meeting in the
+  room) is only a hint on screen; the transcript is not marked incomplete.
+- `--system` (`-s`) still works and now means "required": nothing is recorded without it, and silence to the end
+  marks the transcript incomplete, as before.
+
 ## 1.3.0 — 9 Dec 2026
 - `TRANSCRIBER_ENV_FILE=<file>`: read the settings from that file only (another tool's settings file, e.g.
   nk-work-kit's), not from `./.env` or the app's `.env`; a missing file is reported. Only the app's own settings

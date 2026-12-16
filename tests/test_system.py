@@ -164,8 +164,65 @@ def test_no_system_capture_no_recording(tmp_path):
     output = proc.communicate(timeout=30)[0].decode("utf-8", "replace")
     assert proc.returncode == 2, output
     assert "Cannot record the computer's sound: mac_tap: cannot create process tap" in output
-    assert "start again without --system" in output
+    assert "start again with --mic-only" in output
     assert not (out / "m.txt").exists() and not (out / "m.wav").exists()
+
+
+async def test_the_computer_sound_is_recorded_by_default(tmp_path):
+    async with FakeSoniox() as server:
+        proc, out = cli(tmp_path, server.url, "--wav", wav_s=6, env_extra={"TRANSCRIBER_TEST_SYSTEM": TAP})
+        output = await finish(proc)
+    assert proc.returncode == 0, output
+    assert "Input: microphone + computer sound (test helper)" in (out / "m.txt").read_text(encoding="utf-8")
+    assert wav_peak(out / "m.wav") > 0.4 * 32767
+
+
+async def test_mic_only_never_starts_the_capture(tmp_path):
+    pid = tmp_path / "tap.pid"
+    async with FakeSoniox() as server:
+        proc, out = cli(tmp_path, server.url, "--mic-only", wav_s=6,
+                        env_extra={"TRANSCRIBER_TEST_SYSTEM": f"{TAP} --pid-file {pid}"})
+        output = await finish(proc)
+    assert proc.returncode == 0, output
+    assert body(out / "m.txt") == LINES and not pid.exists()
+    assert "computer" not in (out / "m.txt").read_text(encoding="utf-8")
+
+
+async def test_by_default_a_capture_that_cannot_start_leaves_the_microphone(tmp_path):
+    async with FakeSoniox() as server:
+        proc, out = cli(tmp_path, server.url, wav_s=6,
+                        env_extra={"TRANSCRIBER_TEST_SYSTEM": f"{TAP} --fail-starts 1 --count {tmp_path / 'n'}"})
+        output = await finish(proc)
+    assert proc.returncode == 0, output
+    assert "MICROPHONE ONLY" in output, output
+    text = (out / "m.txt").read_text(encoding="utf-8")
+    assert body(out / "m.txt") == LINES, text
+    assert "Input: microphone only (the computer's sound could not be recorded: mac_tap: cannot create" in text, text
+
+
+async def test_by_default_a_silent_computer_is_normal(tmp_path):
+    """A meeting in the room: a hint on screen, but the transcript is complete."""
+    async with FakeSoniox() as server:
+        proc, out = cli(tmp_path, server.url, wav_s=6,
+                        env_extra={"TRANSCRIBER_TEST_SYSTEM": f"{TAP} --amp 0", "TRANSCRIBER_TEST_QUIET_S": "2"})
+        output = await finish(proc)
+    assert proc.returncode == 0, output
+    assert "No sound from the computer in the first 2 s" in output
+    assert "No sound came from the computer: only the microphone" in output
+    text = (out / "m.txt").read_text(encoding="utf-8")
+    assert "no sound" not in text and "Not complete" not in text and "Audio kept" not in text, text
+    assert not (out / "m.wav").exists()
+
+
+async def test_a_file_is_transcribed_without_the_computer_sound(tmp_path):
+    pid, wav = tmp_path / "tap.pid", tmp_path / "talk.wav"
+    with wave.open(str(wav), "wb") as w:
+        w.setnchannels(1), w.setsampwidth(2), w.setframerate(16000), w.writeframes(bytes(32000))
+    async with FakeSoniox() as server:
+        proc, _ = cli(tmp_path, server.url, "--file", str(wav),
+                      env_extra={"TRANSCRIBER_TEST_SYSTEM": f"{TAP} --pid-file {pid}"})
+        output = await finish(proc)
+    assert proc.returncode == 0 and not pid.exists(), output
 
 
 def test_system_does_not_go_with_a_file(tmp_path):

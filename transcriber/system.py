@@ -1,5 +1,5 @@
 """The computer's own sound (the other side of a Zoom or Google Meet call heard in headphones), mixed into the
-microphone so both sides are transcribed. `transcribe --system`.
+microphone so both sides are transcribed. On by default; `transcribe --mic-only` leaves it out.
 
     macOS 14.2+  a Core Audio process tap (mac_tap.swift, built once with swiftc into ~/.cache/meeting-transcriber).
                  The terminal app needs System Settings > Privacy & Security > Screen & System Audio Recording.
@@ -401,11 +401,14 @@ def capture_for(rate: int, raw_path: Path, say=lambda text: None) -> _Capture:
 
 # --- the source ----------------------------------------------------------------------------------------------------
 class SystemSource:
-    def __init__(self, rate: int, capture: _Capture, on_audio, on_problem, on_notice=None) -> None:
-        """on_audio(pcm): PCM16 mono at `rate`. on_problem(text): in the transcript and on screen. on_notice: screen."""
+    def __init__(self, rate: int, capture: _Capture, on_audio, on_problem, on_notice=None,
+                 on_quiet=None) -> None:
+        """on_audio(pcm): PCM16 mono at `rate`. on_problem(text): in the transcript and on screen. on_notice: screen.
+        on_quiet(text): only silence so far (default: on_problem)."""
         self.rate, self.capture = rate, capture
         self.on_audio, self.on_problem = on_audio, on_problem
         self.on_notice = on_notice or (lambda text: None)
+        self.on_quiet = on_quiet or on_problem
         self.down_s = 0.0                         # how long the computer's sound was missing
         self._down_since: float | None = None
         self._gen = 0
@@ -515,9 +518,9 @@ class SystemSource:
             self._heard = True
         elif time.monotonic() - self._opened >= QUIET_NOTICE_S:
             self._quiet_warned = True
-            self.on_problem(f"no sound from the computer in the first {QUIET_NOTICE_S:.0f} s: nothing playing yet, "
-                            "or (on a Mac) the terminal may not record system audio: System Settings > Privacy & "
-                            "Security > Screen & System Audio Recording, then restart the terminal; recording goes on")
+            self.on_quiet(f"no sound from the computer in the first {QUIET_NOTICE_S:.0f} s: nothing playing yet, "
+                          "or (on a Mac) the terminal may not record system audio: System Settings > Privacy & "
+                          "Security > Screen & System Audio Recording, then restart the terminal; recording goes on")
 
     def close(self) -> None:
         """Stop the helper and remove its file. Safe to call more than once."""
