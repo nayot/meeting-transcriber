@@ -37,8 +37,9 @@ Semantic versioning, set only in `pyproject.toml` (`uv lock` after a bump). Each
 ## Status
 
 - 16.12.2026 — **v1.4.0** the computer's sound is on by default; `--mic-only` turns it off, `--system` insists on it.
-  By default a failed start falls back to the microphone and silence is not "incomplete". The Swift helper compiles
-  on macOS 15.7; **still not run with real sound**.
+  By default a failed start falls back to the microphone and silence is not "incomplete". Run by the owner
+  with real sound on macOS 15.7 (works); Linux `parec` not yet run for real. Known: `test_killed_process…` fails on
+  macOS (2.1 s of audio in the WAV, expects > 2.5 s), also on v1.3.0.
 
 - 09.12.2026 — **v1.3.0** `TRANSCRIBER_ENV_FILE`: settings from another tool's file only (for nk-work-kit's
   `record-meeting` skill, which runs a pinned tag with `uvx`); Gmail paths relative to it (60 tests). Run end to
