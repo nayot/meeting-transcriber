@@ -389,7 +389,7 @@ wheels = [
 
 [[package]]
 name = "meeting-transcriber"
-version = "1.4.0"
+version = "1.4.1"
 source = { editable = "." }
 dependencies = [
     { name = "google-auth-oauthlib" },

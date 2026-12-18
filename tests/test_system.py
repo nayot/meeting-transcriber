@@ -200,6 +200,22 @@ async def test_by_default_a_capture_that_cannot_start_leaves_the_microphone(tmp_
     assert "Input: microphone only (the computer's sound could not be recorded: mac_tap: cannot create" in text, text
 
 
+async def test_a_capture_that_never_sends_audio_leaves_the_microphone(tmp_path):
+    """macOS: a tap set up but never running held up the microphone and the recording hung at its start."""
+    pid = tmp_path / "tap.pid"
+    async with FakeSoniox() as server:
+        proc, out = cli(tmp_path, server.url, wav_s=6,
+                        env_extra={"TRANSCRIBER_TEST_SYSTEM": f"{TAP} --no-audio --pid-file {pid}"})
+        output = await finish(proc)
+    assert proc.returncode == 0, output
+    assert "MICROPHONE ONLY" in output, output
+    text = (out / "m.txt").read_text(encoding="utf-8")
+    assert body(out / "m.txt") == LINES, text
+    assert "Input: microphone only (the computer's sound could not be recorded: the capture helper started but " \
+           "sent no audio" in text, text
+    assert subprocess.run(["kill", "-0", pid.read_text()], capture_output=True).returncode != 0, "helper left running"
+
+
 async def test_by_default_a_silent_computer_is_normal(tmp_path):
     """A meeting in the room: a hint on screen, but the transcript is complete."""
     async with FakeSoniox() as server:
