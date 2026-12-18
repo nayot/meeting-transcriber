@@ -36,6 +36,7 @@ BUFFER_S = 600                  # audio kept for resending after an outage (10 m
 RESEND_SPEED = 2.0              # how much faster than real time a backlog is resent (Soniox tolerates short bursts)
 RETRY_DELAYS_S = (0.0, 1, 2, 5, 10, 20, 30)
 END_WAIT_S = 15.0               # at Stop, wait this long for Soniox's last words
+HAPPY_EYEBALLS_S = 0.25         # try IPv4 too after this long: on a network with dead IPv6 (phone hotspots) it would time out
 KEEPALIVE_S = 10.0              # with no audio to send (microphone gone), keep the stream open
 REPEAT_TOLERANCE_S = 0.05       # after a reconnect, a word ending this close to the last one written is a repeat
 # Errors that a retry cannot fix (Soniox docs, error codes): bad request, bad key, no credit, no permission.
@@ -304,7 +305,8 @@ class Session:
 
         self._got_words = False
         async with connect(self.url, additional_headers={"Authorization": f"Bearer {self.key}"},
-                           max_size=2**22, open_timeout=10, ping_interval=10, ping_timeout=20, close_timeout=3) as ws:
+                           max_size=2**22, open_timeout=10, ping_interval=10, ping_timeout=20, close_timeout=3,
+                           happy_eyeballs_delay=HAPPY_EYEBALLS_S) as ws:
             await ws.send(json.dumps(self.config))
             self._connected, self._down_since = True, None
             self._map, self._stream_pos, self._expect = [], 0, -1
