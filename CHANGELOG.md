@@ -2,6 +2,13 @@
 
 Versions follow semantic versioning; the version is set only in `pyproject.toml`.
 
+## 1.4.1 — 18 Dec 2026
+- macOS: recording with the computer's sound (the default) no longer hangs at the start when nothing is playing.
+  The Core Audio tap waited for some app to play sound, and while it waited the microphone could not start either
+  (and Ctrl-C did not stop it). The tap now starts at once. A capture that sends no audio within 3 s is given up,
+  and the microphone alone is recorded, with a warning.
+- Connecting to Soniox also tries IPv4 after 0.25 s, for networks whose IPv6 does not work (phone hotspots).
+
 ## 1.4.0 — 16 Dec 2026
 - The computer's sound is now recorded **by default**, mixed with the microphone. New `--mic-only` (`-m`) records the
   microphone alone.

@@ -3,6 +3,7 @@
     --fail-starts 2,4 --count FILE   the 2nd and 4th start fail the way mac_tap does (FILE counts the starts)
     --die-after S                    stop by itself after S seconds, as if the capture broke
     --pid-file FILE                  where to write its process id (to check that it is gone afterwards)
+    --no-audio                       print FORMAT, then send nothing (a tap that never starts)
 """
 import argparse
 import array
@@ -20,6 +21,7 @@ p.add_argument("--die-after", type=float)
 p.add_argument("--fail-starts", default="")
 p.add_argument("--count", type=Path)
 p.add_argument("--pid-file", type=Path)
+p.add_argument("--no-audio", action="store_true")
 a = p.parse_args()
 
 n = 1
@@ -37,6 +39,12 @@ if a.pid_file:
 out = sys.stdout.buffer
 out.write(f"FORMAT {a.rate} {a.channels}\n".encode())
 out.flush()
+if a.no_audio:
+    try:
+        time.sleep(3600)
+    except KeyboardInterrupt:
+        pass
+    sys.exit(0)
 block = a.rate // 100                                   # 10 ms, like Core Audio
 t0, k = time.monotonic(), 0
 try:

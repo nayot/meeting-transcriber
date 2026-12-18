@@ -33,6 +33,7 @@ RETRY_S = 3.0                   # between attempts to restart a failed capture
 STALL_S = 5.0                   # a running capture that gives no data this long is stuck: restart it
 QUIET_NOTICE_S = float(os.environ.get("TRANSCRIBER_TEST_QUIET_S", 30))  # only silence this long from the start: say so
 FIRST_START_S = 30.0            # the first start may wait for the macOS permission question
+FIRST_AUDIO_S = 3.0             # after its FORMAT line, a helper that sends no audio this long has not started
 RESTART_S = 10.0
 KEEP_S = 1.0                    # computer sound waiting for the microphone; older is dropped
 SINK_CHECK_S = 3.0              # Linux: how often to look whether the sound output changed (headphones plugged in)
@@ -217,7 +218,7 @@ class _Helper(_Capture):
         proc = _spawn(self.cmd, stdout=subprocess.PIPE)
         self.proc = proc
         self._drain_stderr(proc)
-        ready, found = threading.Event(), []
+        ready, flowing, found = threading.Event(), threading.Event(), []
 
         def read():
             out = proc.stdout
@@ -229,18 +230,23 @@ class _Helper(_Capture):
                     ready.set()
                     while data := out.read1(65536):
                         put(data)
+                        flowing.set()
             except (OSError, ValueError):
                 pass
             ready.set()
+            flowing.set()
             proc.wait()
             put(_End(self._why(f"the capture helper stopped (exit {proc.returncode})")))
 
         threading.Thread(target=read, daemon=True).start()
         ready.wait(timeout)
-        if not found:
+        # A capture that is set up but never runs would also keep the microphone from starting (macOS): give up on
+        # it now, so the recording goes on with the microphone alone.
+        if not found or not flowing.wait(FIRST_AUDIO_S):
             self.stop()
             time.sleep(0.1)                       # let its last error line arrive
-            raise SystemAudioError(self._why("the capture helper did not start"))
+            raise SystemAudioError(self._why("the capture helper did not start" if not found else
+                                             "the capture helper started but sent no audio"))
         self.fmt = found[0]
 
 

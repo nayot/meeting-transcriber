@@ -36,6 +36,11 @@ Semantic versioning, set only in `pyproject.toml` (`uv lock` after a bump). Each
 
 ## Status
 
+- 18.12.2026 — **v1.4.1** macOS: the tap no longer autostarts (it waited for sound to play and held up the microphone:
+  the recording hung at its start in a quiet room); a helper that sends no audio within 3 s falls back to the
+  microphone. Run here with the real microphone and tap against the fake Soniox server (works, Ctrl-C stops in 1 s).
+  Also the IPv4 fallback when connecting (owner's fix).
+
 - 16.12.2026 — **v1.4.0** the computer's sound is on by default; `--mic-only` turns it off, `--system` insists on it.
   By default a failed start falls back to the microphone and silence is not "incomplete". Run by the owner
   with real sound on macOS 15.7 (works); Linux `parec` not yet run for real. Known: `test_killed_process…` fails on

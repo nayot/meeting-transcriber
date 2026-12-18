@@ -55,7 +55,9 @@ let aggDesc: [String: Any] = [
     kAudioAggregateDeviceUIDKey: "meeting-transcriber-\(UUID().uuidString)",
     kAudioAggregateDeviceIsPrivateKey: true,
     kAudioAggregateDeviceIsStackedKey: false,
-    kAudioAggregateDeviceTapAutoStartKey: true,
+    // Not autostart: that waits until some app plays sound, and while it waits Core Audio holds up the start of
+    // the microphone (the recording hung at its start in a quiet room). Started here, the tap gives silence at once.
+    kAudioAggregateDeviceTapAutoStartKey: false,
     kAudioAggregateDeviceTapListKey: [[
         kAudioSubTapUIDKey: desc.uuid.uuidString,
         kAudioSubTapDriftCompensationKey: true,
