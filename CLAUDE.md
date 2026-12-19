@@ -20,6 +20,7 @@ word, optional `.wav`. Built from live-captions' Soniox engine (9 Dec 2026).
 transcriber/cli.py         the command: options, .env / TRANSCRIBER_ENV_FILE, terminal, stop and the end line, keep or delete the WAV
 transcriber/session.py     Soniox WebSocket: buffer, resend after a reconnect, fatal errors, keepalive, stop
 transcriber/transcript.py  the .txt: word by word, label fixed in place, notes, fsync
+transcriber/keys.py        Space = pause: single keys from the terminal (cbreak, restored at exit; msvcrt on Windows)
 transcriber/audio.py       MicSource (reopen when it disappears), FileSource, device list
 transcriber/system.py      the computer's sound, on by default, --mic-only leaves it out (macOS tap helper / Linux parec), Converter, Mixer
 transcriber/mac_tap.swift  macOS 14.2+ Core Audio tap; prints FORMAT, then float32 on stdout; built once by swiftc
@@ -35,6 +36,10 @@ Semantic versioning, set only in `pyproject.toml` (`uv lock` after a bump). Each
 `CHANGELOG.md`, tag `vX.Y.Z` on the merged commit. `test_one_version_everywhere` checks they agree.
 
 ## Status
+
+- 19.12.2026 — **v1.5.0** Space pauses / resumes (audio dropped from WAV and Soniox, `session.skip` keeps times
+  true, Soniox `finalize` sent on pause). Tested with keys from a pipe and in a pseudo-terminal against the fake
+  Soniox. **Not yet run with real Soniox** (its reply to `{"type": "finalize"}` assumed) or on Windows.
 
 - 18.12.2026 — **v1.4.1** macOS: the tap no longer autostarts (it waited for sound to play and held up the microphone:
   the recording hung at its start in a quiet room); a helper that sends no audio within 3 s falls back to the

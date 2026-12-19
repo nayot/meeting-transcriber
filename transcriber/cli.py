@@ -17,10 +17,11 @@ import os
 import shlex
 import signal
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
-from . import __version__, mail
+from . import __version__, keys, mail
 from .session import DEFAULT_MODEL, RESEND_SPEED, Session
 from .transcript import Transcript, clock
 from .wav import WavWriter, repair
@@ -240,11 +241,16 @@ async def _run(args: argparse.Namespace, screen: Screen, ended: dict, held: dict
                       on_warning=screen.warn)
 
     heard = [""]
+    paused_at: list[float] = []                         # [monotonic time] while paused (Space)
+    paused_s = 0.0
 
     def show(text: str | None = None) -> None:          # status line: time and the words being heard now
         if text is not None:
             heard[0] = text.strip()
-        screen.status(f"● {clock(session.position)}  {heard[0] or 'listening…'}")
+        if paused_at:
+            screen.status(f"⏸ PAUSED {clock(session.position)}  not recording; Space to resume, Ctrl-C to stop")
+        else:
+            screen.status(f"● {clock(session.position)}  {heard[0] or 'listening…'}")
 
     wav = None
     disk_failed = False
@@ -255,6 +261,11 @@ async def _run(args: argparse.Namespace, screen: Screen, ended: dict, held: dict
         nonlocal disk_failed
         if mixer is not None:
             pcm = mixer.mix(pcm)                    # the computer's sound for the same moment
+        if paused_at:                               # paused: not in the WAV, not sent; later words keep true times
+            session.skip(len(pcm) // 2)
+            if screen.tty:
+                show()
+            return
         if wav is not None and not disk_failed:
             try:
                 wav.write(pcm)                      # disk first...
@@ -285,11 +296,11 @@ async def _run(args: argparse.Namespace, screen: Screen, ended: dict, held: dict
         screen.line(f"Transcribing {args.file.name} ({clock(source.duration)}) → {txt}")
     elif test_mic:
         source = audio.FileSource(Path(test_mic), on_audio, live=True)
-        screen.line(f"Recording (test input) → {txt}")
+        screen.line(f"Recording (test input) → {txt}   (Space to pause, Ctrl-C to stop)")
     else:
         def mic_gap(samples: int) -> None:      # the microphone was away: silence in the WAV, a jump for Soniox
             nonlocal disk_failed
-            if wav is not None and not disk_failed:
+            if wav is not None and not disk_failed and not paused_at:
                 try:
                     for i in range(0, samples, rate):
                         wav.write(bytes(2 * min(rate, samples - i)))
@@ -301,7 +312,8 @@ async def _run(args: argparse.Namespace, screen: Screen, ended: dict, held: dict
                 mixer.clear()                   # the computer's sound of that time is lost with it (README)
         source = audio.MicSource(device, rate, on_audio, problem, mic_gap, screen.warn)
         screen.line(f"Recording{' microphone + computer sound' if system else ' microphone only'} → {txt}"
-                    f"{'  +  ' + wav_path.name if args.wav else ''}   (Ctrl-C to stop)")
+                    f"{'  +  ' + wav_path.name if args.wav else ''}   "
+                    f"({'Space to pause, ' if keys.available() else ''}Ctrl-C to stop)")
 
     mail_to: list[str] = []
     if not args.no_email and os.environ.get("EMAIL_TO", "").strip():
@@ -318,7 +330,30 @@ async def _run(args: argparse.Namespace, screen: Screen, ended: dict, held: dict
                 screen.line(f"When you stop, the transcript is emailed to {', '.join(mail_to)}.")
     ended["mail_to"] = mail_to
 
+    def on_key(ch: str) -> None:
+        nonlocal paused_s
+        if ch != " " or stop.is_set():
+            return
+        if paused_at:
+            paused_s += time.monotonic() - paused_at.pop()
+            try:
+                tr.note(session.position, "resumed")
+            except (OSError, ValueError):
+                pass
+            screen.line(f"Resumed at {clock(session.position)}.")
+        else:
+            paused_at.append(time.monotonic())
+            session.finalize()                      # the words just before the pause, now rather than at resume
+            try:
+                tr.note(session.position, "paused: not recorded until resumed")
+            except (OSError, ValueError):
+                pass
+            screen.line(f"Paused at {clock(session.position)}: nothing is recorded or transcribed. "
+                        "Space to resume.")
+        show()
+
     session.start()
+    key_task = asyncio.create_task(keys.watch(on_key, stop)) if not is_file else None
     src_task = asyncio.create_task(source.run(stop))
     sys_task = asyncio.create_task(system.run(stop)) if system is not None else None
     stopper = asyncio.create_task(stop.wait())
@@ -334,13 +369,15 @@ async def _run(args: argparse.Namespace, screen: Screen, ended: dict, held: dict
             loop.remove_signal_handler(getattr(signal, sig))   # a second Ctrl-C quits at once
         except Exception:
             pass
-    for task in (src_task, sys_task):
+    for task in (src_task, sys_task, key_task):
         if task is not None:
             try:
                 await asyncio.wait_for(task, 5)
             except BaseException:
                 pass
     stopper.cancel()
+    if paused_at:
+        paused_s += time.monotonic() - paused_at.pop()
     screen.status(f"Finishing: waiting for the last words… (Ctrl-C again to quit now)")
     try:
         await session.finish()
@@ -379,6 +416,8 @@ async def _run(args: argparse.Namespace, screen: Screen, ended: dict, held: dict
             wav_path.unlink(missing_ok=True)
     footer = [f"Ended: {datetime.now():%d.%m.%Y %H:%M:%S}  ({clock(session.position)} of audio, "
               f"{tr.lines} lines, {st.drops} reconnection{'s' if st.drops != 1 else ''})"]
+    if paused_s >= 1:
+        footer.append(f"Paused for {clock(paused_s)} in all (not recorded)")
     if kept:
         footer.append(kept)
     said = kept and not args.wav                    # "Audio kept for re-transcription (<reasons>)" already says why

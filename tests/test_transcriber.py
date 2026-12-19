@@ -410,7 +410,8 @@ def cli(tmp_path, url, *args, wav_s=6.0, env_extra=None, own_group=False):
            "TRANSCRIBER_NO_DOTENV": "1", **(env_extra or {})}
     out = tmp_path / "out"
     proc = subprocess.Popen([sys.executable, "-m", "transcriber", "-o", str(out), "-n", "m", *args], cwd=ROOT,
-                            env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=own_group)
+                            env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=own_group,
+                            stdin=subprocess.PIPE if "TRANSCRIBER_TEST_KEYS" in env else subprocess.DEVNULL)
     return proc, out
 
 
@@ -454,6 +455,36 @@ async def test_ctrl_c_finishes_cleanly(tmp_path, keep):
     if keep:
         with wave.open(str(out / "m.wav")) as f:
             assert f.getnframes() > 4 * 16000
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals; keys from a pipe")
+async def test_space_pauses_and_resumes(tmp_path):
+    """Space pauses: that audio is neither sent nor in the WAV, the transcript says so and later times stay true."""
+    async with FakeSoniox() as server:
+        proc, out = cli(tmp_path, server.url, "--wav", wav_s=20, env_extra={"TRANSCRIBER_TEST_KEYS": "1"})
+        await wait_for(lambda: server.first_chunk and server.first_chunk[0] >= 0 and max(server.chunks) >= 10)
+        proc.stdin.write(b"x ")                              # another key is ignored
+        proc.stdin.flush()
+        await asyncio.sleep(2.0)
+        paused_seen = max(server.chunks)
+        proc.stdin.write(b" ")
+        proc.stdin.flush()
+        await wait_for(lambda: max(server.chunks) >= paused_seen + 30)
+        proc.send_signal(signal.SIGINT)
+        await asyncio.get_running_loop().run_in_executor(None, proc.wait, 20)
+    output = proc.stdout.read().decode("utf-8", "replace")
+    assert proc.returncode == 0, output
+    text = (out / "m.txt").read_text(encoding="utf-8")
+    assert "--- paused: not recorded until resumed ---" in text and "--- resumed ---" in text, text
+    assert re.search(r"Paused for 00:00:0[12] in all", text), text
+    missing = set(range(min(server.chunks), max(server.chunks))) - server.chunks
+    assert len(missing) >= 15, "the paused audio was not sent"
+    assert min(missing) <= paused_seen + 3
+    with wave.open(str(out / "m.wav")) as f:
+        recorded = f.getnframes() / 16000
+    assert recorded < (len(server.chunks) + 5) / 10, "nor written to the WAV"
+    assert "Paused at" in output and "Resumed at" in output
+    assert server.finalizes == 1, "Soniox is asked for the words before the pause at once"
 
 
 async def test_cli_bad_key_keeps_recording_and_the_wav(tmp_path):

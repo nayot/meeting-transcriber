@@ -2,6 +2,12 @@
 
 Versions follow semantic versioning; the version is set only in `pyproject.toml`.
 
+## 1.5.0 — 19 Dec 2026
+- **Space pauses** the recording and Space again resumes it. While paused nothing goes to the `.wav` or to Soniox
+  (for an off-the-record part of a meeting). The transcript gets `--- paused ---` / `--- resumed ---` lines with the
+  true times, and the end line says how long it was paused in all. On pausing, Soniox is asked to finish the words
+  already heard, so they do not wait for the resume. Ctrl-C still stops, also while paused.
+
 ## 1.4.1 — 18 Dec 2026
 - macOS: recording with the computer's sound (the default) no longer hangs at the start when nothing is playing.
   The Core Audio tap waited for some app to play sound, and while it waited the microphone could not start either
