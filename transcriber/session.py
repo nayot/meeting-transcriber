@@ -117,6 +117,7 @@ class Session:
         self._room = asyncio.Event()
         self._room.set()
         self._ending = False
+        self._finalize = False          # ask Soniox to finish the words heard so far (the user paused)
         self._finished = asyncio.Event()
         self._connected = False
         self._down_since: float | None = None
@@ -170,6 +171,12 @@ class Session:
         self._head += samples          # (_sent_high stays: the next chunk's jump is then not taken for lost audio)
         if caught_up:
             self._confirmed = self._head
+
+    def finalize(self) -> None:
+        """No audio for a while (paused): ask Soniox to make the words heard so far final now, once it has all the
+        audio. Lost with a dropped connection, which is harmless: the words then come with the next audio."""
+        self._finalize = True
+        self._new_audio.set()
 
     async def wait_room(self) -> None:
         """For file input: wait while the buffer is more than half full (a file can be read faster than sent)."""
@@ -387,6 +394,11 @@ class Session:
             if self._ending:
                 await ws.send("")              # empty text frame = end of stream; then wait for "finished"
                 return
+            if self._finalize:
+                self._finalize = False
+                await ws.send(json.dumps({"type": "finalize"}))
+                last = time.monotonic()
+                continue
             self._new_audio.clear()
             try:
                 await asyncio.wait_for(self._new_audio.wait(), KEEPALIVE_S)

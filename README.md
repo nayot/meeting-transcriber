@@ -75,6 +75,10 @@ the working folder's or the app's `.env`). Only the app's own settings are taken
 relative to its folder. Real environment variables still win. The `record-meeting` skill of
 [nk-work-kit](https://github.com/nayot/nk-work-kit) runs the app this way.
 
+Press **Space** to pause, for a part of the meeting that must not be recorded: nothing is written to the `.wav`
+or sent to Soniox until you press Space again. The transcript gets a "paused" and a "resumed" line, the times after
+it stay true to the clock, and the end line gives the total time paused. (Live recording in a terminal only.)
+
 Press **Ctrl-C** once to stop: it waits a few seconds for the last words, writes the end line and tidies up.
 Press it twice to quit at once (nothing already written is lost).
 

@@ -55,6 +55,8 @@ class FakeSoniox:
         self.first_chunk: list[int] = []      # absolute chunk number of the first audio on each connection
         self.emitted: list[str] = []
         self.keepalives = 0
+        self.finalizes = 0
+        self.chunks: set[int] = set()         # every chunk number received, on any connection
         self.port = port
         self._server = None
 
@@ -99,12 +101,16 @@ class FakeSoniox:
                                               "total_audio_proc_ms": received - (start_abs or 0), "finished": True}))
                     await ws.close()
                     return
-                if json.loads(frame).get("type") == "keepalive":
+                kind = json.loads(frame).get("type")
+                if kind == "keepalive":
                     self.keepalives += 1
+                elif kind == "finalize":
+                    self.finalizes += 1
                 continue
             a = array.array("h")
             a.frombytes(frame)
             k = a[0]
+            self.chunks.add(k)
             if start_abs is None:
                 start_abs = k * CHUNK_MS
                 self.first_chunk[n] = k
